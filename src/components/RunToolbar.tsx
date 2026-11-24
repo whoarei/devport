@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api";
 import { presetRunSessions, useAppStore } from "../store";
@@ -12,30 +12,25 @@ import { Icon } from "./Icon";
 import { RunElapsed } from "./RunElapsed";
 import { useShallow } from "zustand/react/shallow";
 import { preserveContentFocus } from "../focus";
-import { openQuickSsh, useQuickSshStore } from "../quickSsh";
+import { DevicePickerMenu, type DevicePickerPosition } from "./DevicePickerMenu";
 import { SaveTemporaryDevice } from "./SaveTemporaryDevice";
 import { needsWorkspaceCopy } from "../workspaceRun";
 import { deviceDisplayNames } from "../workspacePresentation";
 import { historyArgs, historyCommand } from "../runHistory";
 
-const QUICK_SSH_OPTION = "__quick_ssh__";
-const RECENT_SSH_OPTION_PREFIX = "__quick_ssh_recent__:";
-
-export function RunToolbar() {
+export function RunToolbar({ visible = true }: { visible?: boolean } = {}) {
   const { t } = useTranslation();
   const detailsId = useId();
   const [detailsRunId, setDetailsRunId] = useState<string | null>(null);
+  const [deviceMenu, setDeviceMenu] = useState<DevicePickerPosition | null>(null);
   const [saveError, setSaveError] = useState<{ deviceId: string; message: string } | null>(null);
   const { devices, selectedDeviceId, workspace, activeRunId, active } = useAppStore(useShallow((s) => ({
     devices: s.devices, selectedDeviceId: s.selectedDeviceId, workspace: s.workspace,
     activeRunId: s.activeRunId, active: s.activeRunId ? s.runs[s.activeRunId] : null,
   })));
   const feature = useWorkspaceRunStore();
-  const quickSshOption = useRef<HTMLOptionElement>(null);
-  const recentAddresses = useQuickSshStore((state) => state.recentAddresses);
-  const hasRecentAddresses = recentAddresses.length > 0;
   const device = devices.find((d) => d.id === selectedDeviceId);
-  const deviceNames = deviceDisplayNames(devices);
+  const deviceName = (device && deviceDisplayNames(devices).get(device.id)) || t("run.selectDeviceFirst");
   const running = useAppStore((s) => Object.values(s.runs).some(isActiveRun));
   const syncBlocked = useAppStore((s) => s.updating || s.loading || s.saving || s.starting || s.guarding || s.workspaceMutating);
   const canSync = workspace && device?.revision && needsWorkspaceCopy(workspace, device);
@@ -55,31 +50,24 @@ export function RunToolbar() {
     if (activeRunId) void feature.recover(activeRunId);
   }, [activeRunId, feature.recover]);
   useEffect(() => {
-    const option = quickSshOption.current;
-    if (!option || !devices.length || !hasRecentAddresses) return;
-    // Chromium supports a native separator, but React 18's select nesting check predates it.
-    const separator = document.createElement("hr");
-    option.before(separator);
-    return () => separator.remove();
-  }, [devices, hasRecentAddresses]);
-
-  const selectTarget = (value: string) => {
-    if (value === QUICK_SSH_OPTION) openQuickSsh();
-    else if (value.startsWith(RECENT_SSH_OPTION_PREFIX)) openQuickSsh(value.slice(RECENT_SSH_OPTION_PREFIX.length));
-    else feature.selectTarget(value || null);
-  };
+    if (!visible) setDeviceMenu(null);
+  }, [visible]);
+  const openDeviceMenu = (anchor: HTMLButtonElement) => setDeviceMenu({ x: 0, y: 0, anchor, align: "start" });
 
   return <div className="run-toolbar">
     <div className="run-toolbar-strip">
       <div className="run-target">
-        <select aria-label={t("run.selectDeviceAria")} title={device ? deviceLabel(device) : t("run.selectDeviceFirst")} value={selectedDeviceId ?? ""} onChange={(e) => selectTarget(e.target.value)}>
-          <option value="" disabled>{t("run.selectDeviceFirst")}</option>
-          {devices.map((d) => <option key={d.id} value={d.id}>{deviceNames.get(d.id)}</option>)}
-          <option ref={quickSshOption} value={QUICK_SSH_OPTION}>{t("quickSsh.title")}…</option>
-          {hasRecentAddresses && <optgroup label={t("quickSsh.recent")}>
-            {recentAddresses.map((address) => <option key={address} value={`${RECENT_SSH_OPTION_PREFIX}${address}`}>{address}</option>)}
-          </optgroup>}
-        </select>
+        <button type="button" className="run-device-picker" aria-haspopup="menu" aria-expanded={!!deviceMenu}
+          aria-label={device ? `${t("run.selectDeviceAria")} · ${deviceName}` : deviceName}
+          title={device ? deviceLabel(device) : deviceName}
+          onClick={(event) => deviceMenu ? setDeviceMenu(null) : openDeviceMenu(event.currentTarget)}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown") return;
+            event.preventDefault();
+            openDeviceMenu(event.currentTarget);
+          }}>
+          <span>{deviceName}</span><Icon name="chevronDown" />
+        </button>
         {device?.temporary && <SaveTemporaryDevice key={device.id} device={device}
           onSaveErrorChange={(message) => setSaveError(message ? { deviceId: device.id, message } : null)} />}
         {canSync && <button type="button" className="run-tool run-sync" disabled={syncBlocked || running} onMouseDown={preserveContentFocus}
@@ -108,6 +96,8 @@ export function RunToolbar() {
           : !active.workspace_sync_only && <RunReplayButton run={active} standalone />}
       </div>}
     </div>
+    <DevicePickerMenu position={visible ? deviceMenu : null} devices={devices} selectedDeviceId={selectedDeviceId}
+      onSelectDevice={feature.selectTarget} onClose={() => setDeviceMenu(null)} />
     {device?.temporary && saveError?.deviceId === device.id && <div className="runtime-error" role="alert">{saveError.message}</div>}
     {live && (active.waiting_workspace || active.phase || progress) && <div className="run-activity" role="status">
       {[active.waiting_workspace ? t("workspaceSync.waiting") : null, active.phase ? runPhaseLabel(active.phase) : null, progress].filter(Boolean).join(" · ")}

@@ -8,7 +8,7 @@ import { terminalCloseTargets, type TerminalCloseScope } from "../terminalTabAct
 import { terminalTabLabel } from "../terminalTitle";
 import { errorMessage } from "../api";
 import { ContextMenu, contextMenuPosition, type MenuEntry, type MenuState } from "./ContextMenu";
-import { deviceLabel } from "./DeviceEditor";
+import { DevicePickerMenu, type DevicePickerPosition } from "./DevicePickerMenu";
 import { RunToolbar } from "./RunToolbar";
 import { RunConsole } from "./RunConsole";
 import { TerminalPage } from "./TerminalPage";
@@ -19,7 +19,6 @@ import { deviceDisplayNames } from "../workspacePresentation";
 import { tabNavigationTarget, useRevealActiveTab } from "../tabStrip";
 import { useCommandUiStore } from "../commandUiStore";
 import { preserveContentFocus, preserveLayoutFocus } from "../focus";
-import { openQuickSsh, useQuickSshStore } from "../quickSsh";
 
 export function ConsolePanel({ visible, collapsed, onToggleCollapse }: {
   visible: boolean; collapsed: boolean; onToggleCollapse: () => void;
@@ -29,8 +28,8 @@ export function ConsolePanel({ visible, collapsed, onToggleCollapse }: {
   const devices = useAppStore((s) => s.devices);
   const { updating } = useAppStore(useShallow(s => ({ updating: s.updating, guarding: s.guarding })));
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [deviceMenu, setDeviceMenu] = useState<DevicePickerPosition | null>(null);
   const [error, setError] = useState("");
-  const deviceButton = useRef<HTMLButtonElement>(null);
   const tabStrip = useRef<HTMLDivElement>(null);
   const keyboardTabFocus = useRef(false);
   const selectTab = (id: string) => {
@@ -41,11 +40,15 @@ export function ConsolePanel({ visible, collapsed, onToggleCollapse }: {
   useRevealActiveTab(tabStrip, activeTab, visible);
   const deviceNames = deviceDisplayNames(devices);
   const defaultDevice = devices.find((device) => device.is_default) ?? devices[0];
+  const deviceMenuDisabled = updating || shuttingDown || tabs.length >= 8;
   const activeRunId = useAppStore((s) => s.activeRunId);
   const previousRun = useRef(activeRunId);
   useEffect(() => {
     if (activeRunId !== previousRun.current) { keyboardTabFocus.current = false; select("run"); previousRun.current = activeRunId; }
   }, [activeRunId, select]);
+  useEffect(() => {
+    if (!visible || deviceMenuDisabled) setDeviceMenu(null);
+  }, [visible, deviceMenuDisabled]);
 
   const open = (deviceId: string) => {
     const device = devices.find((d) => d.id === deviceId);
@@ -55,31 +58,16 @@ export function ConsolePanel({ visible, collapsed, onToggleCollapse }: {
     if (collapsed) onToggleCollapse();
     void useTerminalStore.getState().open(device.id, device.name).catch((e) => setError(errorMessage(e)));
   };
-  const newTerminalEntries = (): MenuEntry[] => {
-    const recentAddresses = useQuickSshStore.getState().recentAddresses;
-    const entries: MenuEntry[] = devices.map((device) => ({
-      label: `${deviceLabel(device)}${device.is_default ? t("device.defaultSuffix") : ""}`,
-      onSelect: () => open(device.id),
-    }));
-    if (entries.length && recentAddresses.length) entries.push("separator");
-    entries.push({ label: `${t("quickSsh.title")}…`, onSelect: openQuickSsh });
-    return [...entries, ...recentAddresses.map((address) => ({ label: address, onSelect: () => openQuickSsh(address) }))];
-  };
-  const openNewTerminalMenu = (x: number, y: number) => {
+  const openNewTerminalMenu = (position: DevicePickerPosition) => {
     setError("");
-    const entries = newTerminalEntries();
-    setMenu({ ...contextMenuPosition(x, y, entries.length), entries });
-  };
-  const toggleMenu = () => {
-    if (menu) { setMenu(null); return; }
-    const rect = deviceButton.current?.getBoundingClientRect();
-    openNewTerminalMenu(rect?.left ?? 0, (rect?.bottom ?? 0) + 4);
+    setMenu(null);
+    setDeviceMenu(position);
   };
   const openTabsBlankMenu = (event: MouseEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
     event.preventDefault();
-    if (updating || shuttingDown || tabs.length >= 8) return;
-    openNewTerminalMenu(event.clientX, event.clientY);
+    if (deviceMenuDisabled) return;
+    openNewTerminalMenu({ x: event.clientX, y: event.clientY });
   };
   const closeTabs = (ids: string[]) => {
     void Promise.all(ids.map((id) => useTerminalStore.getState().close(id)));
@@ -87,6 +75,7 @@ export function ConsolePanel({ visible, collapsed, onToggleCollapse }: {
   const openTabMenu = (event: MouseEvent, tab: TerminalTab) => {
     event.preventDefault();
     event.stopPropagation();
+    setDeviceMenu(null);
     select(tab.id);
     const targets = (scope: TerminalCloseScope) => terminalCloseTargets(tabs, tab.id, scope);
     const others = targets("others");
@@ -161,17 +150,25 @@ export function ConsolePanel({ visible, collapsed, onToggleCollapse }: {
           : t("console.noDefaultDevice"), "newTerminal")}
           disabled={!appCommandEnabled("newTerminal")}
           onClick={() => void executeAppCommand("newTerminal")}><Icon name="plus" /></button>
-        <button className="terminal-device-picker" ref={deviceButton} aria-label={t("console.chooseTerminalDevice")}
-          title={t("console.chooseTerminalDevice")} aria-haspopup="menu" aria-expanded={!!menu}
-          disabled={updating || shuttingDown || tabs.length >= 8} onClick={toggleMenu}>
+        <button type="button" className="terminal-device-picker" aria-label={t("console.chooseTerminalDevice")}
+          title={t("console.chooseTerminalDevice")} aria-haspopup="menu" aria-expanded={!!deviceMenu?.anchor}
+          disabled={deviceMenuDisabled}
+          onClick={(event) => deviceMenu?.anchor ? setDeviceMenu(null) : openNewTerminalMenu({ x: 0, y: 0, anchor: event.currentTarget })}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown") return;
+            event.preventDefault();
+            openNewTerminalMenu({ x: 0, y: 0, anchor: event.currentTarget });
+          }}>
           <Icon name="chevronDown" />
         </button>
       </div>
     </div>
     <ContextMenu menu={menu} onClose={() => setMenu(null)} />
+    <DevicePickerMenu position={visible && !deviceMenuDisabled ? deviceMenu : null} devices={devices}
+      onSelectDevice={open} onClose={() => setDeviceMenu(null)} />
     {error && <div className="terminal-error" role="alert">{error}</div>}
     <section className={`run-page${activeRunId ? "" : " run-page-idle"}`} role="tabpanel" id="panel-run" aria-labelledby="tab-run" hidden={!contentVisible || activeTab !== "run"}>
-      <RunToolbar />
+      <RunToolbar visible={contentVisible && activeTab === "run"} />
       <RunConsole collapsed={!contentVisible || activeTab !== "run"} autoFocus={!keyboardTabFocus.current} />
     </section>
     {tabs.map((tab) => <TerminalPage key={tab.id} tab={tab} visible={contentVisible && activeTab === tab.id} autoFocus={!keyboardTabFocus.current} />)}

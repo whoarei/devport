@@ -4,6 +4,7 @@ export type MenuEntry =
   | {
       label: string;
       detail?: string;
+      checked?: boolean;
       danger?: boolean;
       disabled?: boolean;
       /** 悬停展开的子菜单（与 MenuBar 同一套样式）；设置后自身不再触发 onSelect */
@@ -18,7 +19,10 @@ export interface MenuState {
   entries: MenuEntry[];
   /** Row action menus follow their button; pointer context menus retain fixed coordinates. */
   anchor?: HTMLElement;
+  align?: "start" | "end";
 }
+
+const enabledItem = 'button:is([role="menuitem"], [role="menuitemradio"]):not(:disabled)';
 
 /** 保存弹出锚点；实际边界在菜单渲染后测量，条目数参数兼容现有调用。 */
 export function contextMenuPosition(clientX: number, clientY: number, _entryCount: number) {
@@ -51,7 +55,7 @@ function MenuItem({ entry, disabled, close }: {
     element.style.left = `${left / scale}px`;
     element.style.top = `${top / scale}px`;
     if (focusSubmenu.current) {
-      element.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')?.focus();
+      element.querySelector<HTMLButtonElement>(enabledItem)?.focus();
       focusSubmenu.current = false;
     }
   }, [subOpen]);
@@ -99,22 +103,26 @@ function MenuItem({ entry, disabled, close }: {
   return (
     <button
       type="button"
-      role="menuitem"
+      role={entry.checked === undefined ? "menuitem" : "menuitemradio"}
+      aria-checked={entry.checked}
       className={`menu-item${entry.danger ? " menu-item-danger" : ""}`}
       disabled={itemDisabled}
       onClick={() => { close(); entry.onSelect?.(); }}
     >
-      <span className="menu-check" aria-hidden="true" />
+      <span className="menu-check" aria-hidden="true">{entry.checked ? "✓" : ""}</span>
       <span className="menu-label">{entry.label}</span>
-      {entry.detail && <span className="menu-detail">{entry.detail}</span>}
+      {entry.detail && <span className="menu-detail" title={entry.detail}>{entry.detail}</span>}
     </button>
   );
 }
 
-export function ContextMenu({ menu, disabled, onClose }: {
+export function ContextMenu({ menu, disabled, className, label, closeOnTab, onClose }: {
   menu: MenuState | null;
   /** 面板级禁用（如运行期间禁止文件修改）；单项禁用用 entry.disabled */
   disabled?: boolean;
+  className?: string;
+  label?: string;
+  closeOnTab?: boolean;
   onClose: () => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -126,7 +134,7 @@ export function ContextMenu({ menu, disabled, onClose }: {
       const margin = 8;
       const scale = width / element.offsetWidth || 1;
       const anchor = menu.anchor?.getBoundingClientRect();
-      const x = anchor ? anchor.right - width : menu.x;
+      const x = anchor ? (menu.align === "start" ? anchor.left : anchor.right - width) : menu.x;
       let y = anchor ? anchor.bottom + 3 : menu.y;
       if (anchor && y + height > window.innerHeight - margin && anchor.top - height - 3 >= margin) y = anchor.top - height - 3;
       element.style.left = `${Math.max(margin, Math.min(x, window.innerWidth - width - margin)) / scale}px`;
@@ -149,7 +157,8 @@ export function ContextMenu({ menu, disabled, onClose }: {
     const element = container.current;
     if (!open || !element) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    element.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')?.focus();
+    (element.querySelector<HTMLButtonElement>(`${enabledItem}[aria-checked="true"]`)
+      ?? element.querySelector<HTMLButtonElement>(enabledItem))?.focus();
     return () => {
       if (element.contains(document.activeElement) || document.activeElement === document.body) opener?.focus();
     };
@@ -170,10 +179,15 @@ export function ContextMenu({ menu, disabled, onClose }: {
   }, [menu, onClose]);
   if (!menu) return null;
   return (
-    <div className="menu-dropdown context-menu" role="menu" ref={container} style={{ left: menu.x, top: menu.y }}
+    <div className={`menu-dropdown context-menu${className ? ` ${className}` : ""}`} role="menu" aria-label={label} ref={container} style={{ left: menu.x, top: menu.y }}
       onKeyDown={(event) => {
+        if (closeOnTab && event.key === "Tab") {
+          menu.anchor?.focus({ preventScroll: true });
+          onClose();
+          return;
+        }
         if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)'))
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(enabledItem))
           .filter((item) => item.closest('[role="menu"]') === (event.target as HTMLElement).closest('[role="menu"]'));
         if (!items.length) return;
         event.preventDefault(); event.stopPropagation();
