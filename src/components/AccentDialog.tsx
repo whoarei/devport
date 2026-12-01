@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ACCENT_PRESETS, accentSwatch, isAccentPreset, parseCustomAccent } from "../accentPalette";
+import { ACCENT_PRESET_IDS, accentSwatch, isAccentPreset, parseCustomAccent } from "../accentPalette";
 import { useThemeStore } from "../theme";
 import { Icon } from "./Icon";
 import "./AccentDialog.css";
 
-const presets = Object.keys(ACCENT_PRESETS).filter(isAccentPreset);
-
-export function AccentDialog({ onClose }: { onClose: () => void }) {
+export function AccentDialog({ onClose, customOnly = false }: { onClose: () => void; customOnly?: boolean }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   const theme = useThemeStore(state => state.theme);
@@ -23,9 +21,9 @@ export function AccentDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   return <dialog className="accent-dialog" ref={dialog} aria-labelledby="accent-title" onClose={onClose}>
-    <h2 id="accent-title">{t("accent.title")}</h2>
-    <fieldset className="accent-presets" aria-label={t("accent.presets")}>
-      {presets.map(preset => (
+    <h2 id="accent-title">{t(customOnly ? "accent.custom" : "accent.title")}</h2>
+    {!customOnly && <fieldset className="accent-presets" aria-label={t("accent.presets")}>
+      {ACCENT_PRESET_IDS.map(preset => (
         <label className="accent-option" key={preset}>
           <input type="radio" name="devport-accent" value={preset} checked={accent === preset} onChange={() => setAccent(preset)} />
           <span>
@@ -35,7 +33,7 @@ export function AccentDialog({ onClose }: { onClose: () => void }) {
           </span>
         </label>
       ))}
-    </fieldset>
+    </fieldset>}
     <form onSubmit={event => {
       event.preventDefault();
       if (custom) {
@@ -43,7 +41,7 @@ export function AccentDialog({ onClose }: { onClose: () => void }) {
         setDraft(custom);
       }
     }}>
-      <label className="accent-custom-label" htmlFor="accent-hex">{t("accent.custom")}</label>
+      <label className={customOnly ? "sr-only" : "accent-custom-label"} htmlFor="accent-hex">{t("accent.custom")}</label>
       <div className="accent-custom">
         <input type="color" aria-label={t("accent.pick")} value={custom ?? selectedSwatch}
           onChange={event => setDraft(event.target.value)} />

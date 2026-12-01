@@ -82,19 +82,6 @@ export function clampSplit(value: number, fallback: number): number {
   return clampNumber(value, SPLIT_MIN, SPLIT_MAX, fallback);
 }
 
-/**
- * 侧栏 dock 整体显隐/换侧的切换逻辑（对应标题栏的左/右侧栏图标）：
- * - 侧栏显示在同侧 → 隐藏（保留各面板显隐设置）
- * - 侧栏显示在对侧 → 移到本侧
- * - 侧栏隐藏 → 在本侧显示
- */
-export function toggleSidePanel(layout: LayoutState, side: "left" | "right"): Partial<LayoutState> {
-  if (layout.sidebarVisible && layout.sidebarPosition === side) {
-    return { sidebarVisible: false };
-  }
-  return { sidebarVisible: true, sidebarPosition: side };
-}
-
 /** 生成单个面板显隐的 setLayout patch */
 export function panelVisibilityPatch(layout: LayoutState, id: PanelId, visible: boolean): Partial<LayoutState> {
   return { panelVisible: { ...layout.panelVisible, [id]: visible } };

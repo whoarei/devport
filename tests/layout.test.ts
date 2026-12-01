@@ -9,7 +9,6 @@ import {
   clampSidebarWidth,
   clampSplit,
   normalizeLayout,
-  toggleSidePanel,
   panelVisibilityPatch,
   panelCollapsePatch,
   loadLayout,
@@ -161,21 +160,6 @@ test("normalizeLayout falls back sidebarVisible to default on missing/invalid in
   assert.equal(normalizeLayout({}).sidebarVisible, DEFAULT_LAYOUT.sidebarVisible);
   assert.equal(normalizeLayout({ sidebarVisible: "yes" }).sidebarVisible, DEFAULT_LAYOUT.sidebarVisible);
   assert.equal(normalizeLayout({ sidebarVisible: false }).sidebarVisible, false);
-});
-
-test("toggleSidePanel hides, moves, and shows the sidebar", () => {
-  const shownLeft = { ...DEFAULT_LAYOUT, sidebarVisible: true, sidebarPosition: "left" as const };
-  // 同侧 → 隐藏，位置保留
-  assert.deepEqual(toggleSidePanel(shownLeft, "left"), { sidebarVisible: false });
-  // 对侧 → 移到右侧
-  assert.deepEqual(toggleSidePanel(shownLeft, "right"), { sidebarVisible: true, sidebarPosition: "right" });
-  // 右侧再按 → 隐藏
-  const shownRight = { ...shownLeft, sidebarPosition: "right" as const };
-  assert.deepEqual(toggleSidePanel(shownRight, "right"), { sidebarVisible: false });
-  // 隐藏 → 在指定侧显示
-  const hidden = { ...shownLeft, sidebarVisible: false };
-  assert.deepEqual(toggleSidePanel(hidden, "left"), { sidebarVisible: true, sidebarPosition: "left" });
-  assert.deepEqual(toggleSidePanel(hidden, "right"), { sidebarVisible: true, sidebarPosition: "right" });
 });
 
 test("panel patch helpers update only the targeted panel", () => {

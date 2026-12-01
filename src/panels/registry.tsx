@@ -20,18 +20,16 @@ export interface PanelDef {
   dock: DockId;
   /** 菜单 / 面板标题的 i18n key */
   titleKey: string;
-  /** 是否生成视图菜单项和标题栏显隐按钮，默认 true */
+  /** 是否生成视图菜单项，默认 true */
   manualVisibility?: boolean;
-  /** 标题栏切换按钮的 i18n key（center 面板使用） */
-  toggleKey?: string;
   /** 显隐入口共用的应用命令（包含快捷键与焦点处理）。 */
   toggleCommand?: AppCommandId;
-  /** 侧栏导航或标题栏的面板图标 */
+  /** 侧栏导航图标 */
   icon?: ReactNode;
   defaultVisible: boolean;
 }
 
-/** 数组顺序即侧栏堆叠顺序与标题栏按钮顺序 */
+/** 数组顺序即面板显示与视图菜单顺序 */
 export const PANELS: PanelDef[] = [
   { id: "workspace", dock: "sidebar", titleKey: "menu.workspacePanel", icon: <Icon name="folder" />, defaultVisible: true },
   { id: "deviceWorkspace", dock: "sidebar", titleKey: "deviceWorkspace.title", icon: <Icon name="server" />, defaultVisible: false },
@@ -39,17 +37,8 @@ export const PANELS: PanelDef[] = [
   { id: "runtime", dock: "sidebar", titleKey: "menu.runtimePanel", icon: <Icon name="code" />, defaultVisible: false },
   { id: "history", dock: "sidebar", titleKey: "runHistory.title", icon: <Icon name="clock" />, defaultVisible: true },
   { id: "editor", dock: "center", titleKey: "menu.editorPanel", manualVisibility: false, defaultVisible: false },
-  {
-    id: "console", dock: "center", titleKey: "menu.consolePanel", toggleKey: "titlebar.toggleConsole", toggleCommand: "toggleConsole", defaultVisible: true,
-    icon: (
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-        <rect x="1" y="1.5" width="10" height="9" rx="1.5" stroke="currentColor" />
-        <path d="m3 4 2 2-2 2m3.5 0H9" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    ),
-  },
-  { id: "transfer", dock: "center", titleKey: "transfer.title", toggleKey: "transfer.toggle", defaultVisible: false,
-    icon: <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M1 3h9M8 1l2 2-2 2M11 9H2m2-2L2 9l2 2" stroke="currentColor" /></svg> },
+  { id: "console", dock: "center", titleKey: "menu.consolePanel", toggleCommand: "toggleConsole", defaultVisible: true },
+  { id: "transfer", dock: "center", titleKey: "transfer.title", defaultVisible: false },
 ];
 
 export function panelsInDock(dock: DockId): PanelDef[] {

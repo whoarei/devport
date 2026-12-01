@@ -27,6 +27,8 @@ export function isAccentPreset(value: string): value is AccentPreset {
   return Object.prototype.hasOwnProperty.call(ACCENT_PRESETS, value);
 }
 
+export const ACCENT_PRESET_IDS = Object.keys(ACCENT_PRESETS).filter(isAccentPreset);
+
 export function parseCustomAccent(value: string): HexColor | undefined {
   const rgb = value.trim().replace(/^#/, "").toLowerCase();
   return /^[0-9a-f]{6}$/.test(rgb) ? `#${rgb}` : undefined;
