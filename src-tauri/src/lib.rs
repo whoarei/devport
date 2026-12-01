@@ -5,6 +5,7 @@ pub mod events;
 pub mod file_transfer;
 pub mod identity_migration;
 pub mod local;
+pub mod port_forwarding;
 pub mod process;
 pub mod quick_ssh;
 pub mod remote_workspace;
@@ -92,6 +93,7 @@ pub fn run() {
             let state = AppState {
                 transfer_manager: file_transfer::TransferManager::new(&config_dir),
                 terminal_manager: terminal::TerminalManager::default(),
+                port_forwards: port_forwarding::Manager::default(),
                 run_manager,
                 device_store: DeviceStore::new(&config_dir),
                 device_tests: Default::default(),
@@ -216,6 +218,10 @@ pub fn run() {
             commands::resize_terminal,
             commands::close_terminal,
             commands::close_all_terminals,
+            port_forwarding::start_port_forward,
+            port_forwarding::list_port_forwards,
+            port_forwarding::stop_port_forward,
+            port_forwarding::stop_all_port_forwards,
             update::check_app_update,
             update::install_app_update,
         ])

@@ -1,6 +1,7 @@
-import { Fragment, Suspense, type CSSProperties } from "react";
+import { Fragment, Suspense, useEffect, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { isRemoteWorkspaceHost } from "../api";
+import { useCommandUiStore } from "../commandUiStore";
 import { preserveContentFocus, preserveLayoutFocus } from "../focus";
 import { clampSidebarWidth, DEFAULT_LAYOUT, panelCollapsePatch, panelVisibilityPatch } from "../layoutState";
 import { PANEL_COMPONENTS } from "../panels/components";
@@ -9,12 +10,15 @@ import { isExecutionRun } from "../runState";
 import { useAppStore } from "../store";
 import { CenterDock } from "./CenterDock";
 import { Icon } from "./Icon";
+import { PortForwardingPage } from "./PortForwardingPage";
 import { SplitHandle } from "./SplitHandle";
 
 const sidebarPanels = panelsInDock("sidebar");
 
 export function Workbench() {
   const { t } = useTranslation();
+  const [forwarding, setForwarding] = useState(false);
+  useEffect(() => useCommandUiStore.subscribe(({ focus }) => { if (focus) setForwarding(false); }), []);
   const layout = useAppStore((state) => state.layout);
   const setLayout = useAppStore((state) => state.setLayout);
   const hasRunHistory = useAppStore((state) => Object.values(state.runs).some(isExecutionRun));
@@ -79,16 +83,24 @@ export function Workbench() {
     <nav className="activity-rail" aria-label={t("app.navigation")}>
       {availablePanels.map(({ id, icon, titleKey }) => (
         <button type="button" key={id} title={t(titleKey)} aria-label={t(titleKey)}
-          aria-pressed={layout.sidebarVisible && layout.panelVisible[id] && !layout.panelCollapsed[id]}
-          onMouseDown={preserveContentFocus} onClick={() => toggleSidebarPanel(id)}>{icon}</button>
+          aria-pressed={!forwarding && layout.sidebarVisible && layout.panelVisible[id] && !layout.panelCollapsed[id]}
+          onMouseDown={preserveContentFocus} onClick={() => {
+            setForwarding(false);
+            if (!forwarding || !layout.sidebarVisible || !layout.panelVisible[id] || layout.panelCollapsed[id]) toggleSidebarPanel(id);
+          }}>{icon}</button>
       ))}
+      <button type="button" title={t("portForwarding.title")} aria-label={t("portForwarding.title")}
+        aria-pressed={forwarding} aria-controls="port-forwarding-page" onClick={() => setForwarding(!forwarding)}><Icon name="portForward" /></button>
       <button type="button" className="activity-devices" title={t("menu.manageDevices")} aria-label={t("menu.manageDevices")}
         onClick={() => useAppStore.getState().openDeviceManager()}><Icon name="monitor" /></button>
     </nav>
     <main className="app-main">
-      {layout.sidebarPosition === "left" && sidebarDock}
-      <CenterDock />
-      {layout.sidebarPosition === "right" && sidebarDock}
+      <div className="workbench-docks" hidden={forwarding}>
+        {layout.sidebarPosition === "left" && sidebarDock}
+        <CenterDock />
+        {layout.sidebarPosition === "right" && sidebarDock}
+      </div>
+      <PortForwardingPage visible={forwarding} />
     </main>
   </div>;
 }

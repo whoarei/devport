@@ -375,7 +375,7 @@ impl client::Handler for ClientHandler {
 
 // russh owns the socket in a separate task during key exchange. Shut down the
 // probe's socket on drop so cancellation also stops a stalled handshake.
-struct ProbeSocket(TcpStream);
+pub(crate) struct ProbeSocket(TcpStream);
 
 impl Drop for ProbeSocket {
     fn drop(&mut self) {
@@ -426,6 +426,20 @@ pub(crate) async fn probe_device(
 }
 
 impl SshConnection {
+    pub(crate) async fn connect_managed(
+        device: &DeviceProfile,
+        config_dir: &Path,
+        confirmation: Option<HostKeyChange>,
+    ) -> Result<(Self, ProbeSocket)> {
+        let mut socket = None;
+        let connection =
+            Self::connect_inner(device, config_dir, confirmation, Some(&mut socket)).await?;
+        Ok((
+            connection,
+            socket.expect("managed SSH connection owns a socket"),
+        ))
+    }
+
     pub async fn connect(device: &DeviceProfile, config_dir: &Path) -> Result<Self> {
         Self::connect_confirmed(device, config_dir, None).await
     }

@@ -10,6 +10,7 @@ const DEVICE_TEST_TIMEOUT: Duration = Duration::from_secs(40);
 pub struct AppState {
     pub transfer_manager: crate::file_transfer::TransferManager,
     pub terminal_manager: crate::terminal::TerminalManager,
+    pub port_forwards: crate::port_forwarding::Manager,
     pub run_manager: RunManager,
     pub device_store: DeviceStore,
     pub(crate) device_tests: parking_lot::Mutex<HashMap<String, oneshot::Sender<()>>>,

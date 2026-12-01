@@ -235,6 +235,7 @@ pub async fn install_app_update(
         .await
         .map_err(|e| RunnerError::Update(e.to_string()))?;
     // download() verifies the embedded minisign public key before returning bytes.
+    runs.port_forwards.stop_all().await;
     let _ = app.emit(
         "app-update://progress",
         DownloadProgress {

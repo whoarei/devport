@@ -2,6 +2,30 @@ import type { Messages } from "./zh";
 
 /** 英文字典：key 集合与 zh 完全一致（typeof zh 约束，漏翻编译报错）。 */
 export const en: Messages = {
+  portForwarding: {
+    title: "Port Forwarding", description: "Access TCP services on your devices over SSH.",
+    formLabel: "Forwarding settings", device: "SSH device", remotePort: "Device port", localPort: "Local port",
+    automatic: "Blank assigns a port", remember: "Remember this rule", start: "Start forwarding", startSaved: "Start",
+    save: "Save changes", cancel: "Cancel", stop: "Stop", retry: "Retry", edit: "Edit", remove: "Remove",
+    copy: "Copy address", copied: "Copied", rules: "Forwarding rules", listeningCount: "Listening: {{count}}",
+    localAddress: "Local address", destination: "Service on device", status: "Status", actions: "Actions",
+    empty: "The local address will appear here after you start forwarding.", configuredPort: "Preset {{port}}",
+    noDevice: "No SSH devices", noDeviceHint: "Add an SSH device to start forwarding.", unknownDevice: "Device unavailable",
+    desktopOnly: "Use the DevPort desktop app to forward ports.", storageError: "The rule is available for this session only because it could not be saved.",
+    hostKeyTitle: "SSH host key changed · {{address}}", hostKeyHint: "Verify the new fingerprint with the device administrator before continuing.",
+    savedKey: "Saved fingerprint", receivedKey: "Received fingerprint", confirmKey: "Confirm fingerprint and continue",
+    phase: { connecting: "Connecting", listening: "Listening", stopping: "Stopping", disconnected: "Disconnected", stopped: "Stopped" },
+    errors: {
+      invalid_rule: "The forwarding settings are invalid.", invalid_remote_port: "Enter a device port between 1 and 65535.",
+      invalid_local_port: "Enter a local port between 1 and 65535, or leave it blank to assign a port.",
+      unavailable_device: "The SSH device is unavailable.", port_in_use: "The local port is in use. Choose another port or leave it blank.",
+      limit: "The forwarding limit has been reached. Stop or remove a rule first.", busy: "This forward is busy. Try again shortly.",
+      connection: "Could not start forwarding ({{detail}})", disconnected: "The SSH connection ended and the local port was released.",
+      forwarding_denied: "The SSH server denied forwarding. Check forwarding permissions for this account.",
+      remote_unavailable: "The last connection failed. Check that the service on the device is listening on this port.",
+      channel_timeout: "The SSH server did not respond to the forwarding request. The local port was released.", relay: "The last connection ended unexpectedly ({{detail}})",
+    },
+  },
   quickSsh: {
     title: "SSH Quick Connect", help: "Connection help",
     address: "Address", addressHint: "Use [user@]host[:port] or ssh://user@host:port. Defaults: root, port 22. Use brackets for IPv6.",

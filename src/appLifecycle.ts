@@ -3,6 +3,7 @@ import { errorMessage } from "./api";
 import { useAppStore } from "./store";
 import { useTerminalStore } from "./terminalStore";
 import { transferActive, transferApi } from "./transferApi";
+import { forwardApi } from "./portForwarding";
 import i18n from "./i18n";
 import { flushWorkEnvironment } from "./workEnvironment";
 
@@ -35,6 +36,7 @@ export async function requestQuit(): Promise<void> {
       }
       await flushWorkEnvironment();
       await useTerminalStore.getState().closeAll();
+      await forwardApi.stopAll();
       await appWindow.destroy();
       destroyed = true;
     }

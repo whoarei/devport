@@ -3,6 +3,30 @@
  * en.ts 通过 typeof zh 约束保持 key 集合一致，漏翻会编译报错。
  */
 export const zh = {
+  portForwarding: {
+    title: "端口转发", description: "通过 SSH 在本机访问设备上的 TCP 服务。",
+    formLabel: "转发设置", device: "SSH 设备", remotePort: "设备端口", localPort: "本机端口",
+    automatic: "留空则自动分配", remember: "记住此规则", start: "开始转发", startSaved: "启动",
+    save: "保存修改", cancel: "取消", stop: "停止", retry: "重试", edit: "编辑", remove: "移除",
+    copy: "复制地址", copied: "已复制", rules: "转发规则", listeningCount: "{{count}} 条正在监听",
+    localAddress: "本机访问地址", destination: "设备上的服务", status: "状态", actions: "操作",
+    empty: "开始转发后，本机访问地址会显示在这里。", configuredPort: "预设 {{port}}",
+    noDevice: "暂无 SSH 设备", noDeviceHint: "添加 SSH 设备后即可开始转发。", unknownDevice: "设备不可用",
+    desktopOnly: "请在 DevPort 桌面应用中使用端口转发。", storageError: "规则暂时只在本次会话保留，未能保存到本机。",
+    hostKeyTitle: "SSH 主机密钥已变化 · {{address}}", hostKeyHint: "向设备管理员核对新指纹后，再确认并继续连接。",
+    savedKey: "已保存指纹", receivedKey: "收到的指纹", confirmKey: "确认新指纹并继续",
+    phase: { connecting: "连接中", listening: "监听中", stopping: "停止中", disconnected: "已断开", stopped: "已停止" },
+    errors: {
+      invalid_rule: "转发设置无效。", invalid_remote_port: "请输入 1–65535 之间的设备端口。",
+      invalid_local_port: "请输入 1–65535 之间的本机端口，或留空自动分配。",
+      unavailable_device: "SSH 设备不可用。", port_in_use: "本机端口已被占用，请更换端口或留空自动分配。",
+      limit: "转发规则已达上限，请先移除或停止一条。", busy: "此转发正在处理，请稍后重试。",
+      connection: "无法建立转发（{{detail}}）", disconnected: "SSH 连接已断开，本机端口已释放。",
+      forwarding_denied: "SSH 服务端拒绝端口转发，请检查该账户的转发权限。",
+      remote_unavailable: "最近一次访问失败，请检查设备上的服务是否已启动并监听该端口。",
+      channel_timeout: "SSH 服务端未及时响应转发请求，本机端口已释放。", relay: "最近一次访问中断（{{detail}}）",
+    },
+  },
   quickSsh: {
     title: "SSH 快速连接", help: "连接说明",
     address: "连接地址", addressHint: "支持 [用户@]主机[:端口] 或 ssh://用户@主机:端口；默认 root、22 端口。IPv6 请使用方括号。",
