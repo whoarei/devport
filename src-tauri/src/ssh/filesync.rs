@@ -1,14 +1,42 @@
 use crate::error::Result;
 use crate::ssh::client::SshConnection;
-use russh_sftp::client::SftpSession;
+use russh_sftp::client::{error::Error, RawSftpSession, SftpSession};
+use russh_sftp::protocol::{Packet, StatusCode};
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
 pub async fn open_sftp(conn: &SshConnection) -> Result<SftpSession> {
+    let sftp = SftpSession::new(open_sftp_stream(conn).await?).await?;
+    Ok(sftp)
+}
+
+pub(crate) async fn open_sftp_stream(
+    conn: &SshConnection,
+) -> Result<russh::ChannelStream<russh::client::Msg>> {
     let channel = conn.handle.channel_open_session().await?;
     channel.request_subsystem(true, "sftp").await?;
-    let sftp = SftpSession::new(channel.into_stream()).await?;
-    Ok(sftp)
+    Ok(channel.into_stream())
+}
+
+pub(crate) const POSIX_RENAME: &str = "posix-rename@openssh.com";
+
+pub(crate) async fn atomic_replace(
+    session: &RawSftpSession,
+    source: &str,
+    target: &str,
+) -> std::result::Result<(), Error> {
+    let mut data = Vec::new();
+    for path in [source, target] {
+        data.extend_from_slice(&(path.len() as u32).to_be_bytes());
+        data.extend_from_slice(path.as_bytes());
+    }
+    match session.extended(POSIX_RENAME, data).await? {
+        Packet::Status(s) if s.status_code == StatusCode::Ok => Ok(()),
+        Packet::Status(s) => Err(Error::Status(s)),
+        _ => Err(Error::UnexpectedBehavior(
+            "Unexpected rename acknowledgement".into(),
+        )),
+    }
 }
 
 pub(crate) async fn resolve_path(conn: &SshConnection, path: &str) -> Result<String> {

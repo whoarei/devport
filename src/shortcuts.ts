@@ -35,6 +35,7 @@ export interface ShortcutContext {
   input?: boolean;
   modal?: boolean;
   filePath?: string;
+  syncFirst?: boolean;
   runId?: string;
 }
 export type ShortcutKeyEvent = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;

@@ -16,6 +16,7 @@ tokio-serial = { version = "5", default-features = false }
 # 使用 ring 加密后端，避免 aws-lc-sys 在 Windows 上依赖 NASM
 russh = { version = "0.63", default-features = false, features = ["ring", "flate2", "rsa"] }
 russh-sftp = "2.4"
+same-file = "1"
 uuid = { version = "1", features = ["v4"] }
 thiserror = "1"
 tracing = "0.1"

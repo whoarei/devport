@@ -6,7 +6,7 @@ import { api, deviceWorkspace, localWorkspace, type DeviceProfile, type RunRepla
 import { useAppStore } from "../src/store";
 import { useWorkspaceRunStore } from "../src/workspaceRunStore";
 import { useTerminalStore } from "../src/terminalStore";
-import { loadDeletedRunHistoryEvents, submitHistoryRun, useRunHistoryStore } from "../src/runHistoryStore";
+import { loadDeletedRunHistoryEvents, loadHistoryRecoveryNotice, submitHistoryRun, useRunHistoryStore } from "../src/runHistoryStore";
 import { decodeHistoryOutput, historyDraft, historyEntries } from "../src/runHistory";
 import { latestExecution } from "../src/runState";
 import { RunToolbar } from "../src/components/RunToolbar";
@@ -34,6 +34,26 @@ function setup(t: test.TestContext) {
   t.mock.method(api, "getRunStatus", async () => ({ ...record("new"), state: "running", ended_at: null }));
 }
 test.before(async () => { await i18n.changeLanguage("zh"); });
+
+test("history recovery event explains which index to restore and whether new records persist", async t => {
+  const previous = useEventStore.getState();
+  t.after(() => useEventStore.setState(previous, true));
+  let notice: Awaited<ReturnType<typeof api.getHistoryRecoveryNotice>> = null;
+  t.mock.method(api, "getHistoryRecoveryNotice", async () => notice);
+  useEventStore.setState({ events: [] });
+  await loadHistoryRecoveryNotice();
+  assert.equal(useEventStore.getState().events.length, 0);
+  for (const session_only of [false, true]) {
+    notice = { directory: "/devport/config", session_only };
+    await loadHistoryRecoveryNotice();
+    const events = useEventStore.getState().events;
+    assert.equal(events.length, 1);
+    const message = eventText(events[0].message!);
+    assert.ok(message.includes("/devport/config"));
+    assert.ok(message.includes("history.recovery.json"));
+    assert.equal(message.includes("内存"), session_only);
+  }
+});
 
 test("original-device replay preserves literal args and historical settings despite toolbar changes during save", async t => {
   setup(t); let saved!: () => void, submitted!: WorkspaceRunRequest;

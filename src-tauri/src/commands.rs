@@ -784,6 +784,13 @@ pub fn get_run_history(state: tauri::State<'_, AppState>) -> Result<Vec<RunStatu
 }
 
 #[tauri::command]
+pub fn get_history_recovery_notice(
+    state: tauri::State<'_, AppState>,
+) -> Option<crate::runner::HistoryRecoveryNotice> {
+    state.run_manager.history_recovery_notice()
+}
+
+#[tauri::command]
 pub fn delete_run_history(state: tauri::State<'_, AppState>, run_id: String) -> Result<()> {
     state.run_manager.delete_history(&run_id)
 }

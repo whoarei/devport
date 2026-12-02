@@ -27,7 +27,7 @@ import { applyUiZoom, changeUiZoom, loadUiZoom, saveUiZoom, type UiZoomAction } 
 import { restoreWorkEnvironment } from "./workEnvironment";
 import { listenForWorkspaceLaunches } from "./workspaceLaunch";
 import { loadDeletedDeviceEvents } from "./deviceActions";
-import { loadDeletedRunHistoryEvents } from "./runHistoryStore";
+import { loadDeletedRunHistoryEvents, loadHistoryRecoveryNotice } from "./runHistoryStore";
 import { endAppTabCycle, handleAppKeyDown, handleAppKeyUp } from "./appShortcuts";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 
@@ -37,6 +37,12 @@ export default function App() {
   const handleRunEvents = useAppStore((s) => s.handleRunEvents);
   const [closeReady, setCloseReady] = useState(false);
   const aboutDialog = useRef<HTMLDialogElement>(null);
+  const quitDialog = useRef<HTMLDialogElement>(null);
+  const closing = useAppStore((state) => state.quitPhase === "closing");
+  useEffect(() => {
+    if (closing) quitDialog.current?.showModal();
+    else quitDialog.current?.close();
+  }, [closing]);
   const [aboutAutoCheck, setAboutAutoCheck] = useState(0);
   const initialUiZoom = useRef(loadUiZoom());
   const uiZoomRef = useRef(initialUiZoom.current);
@@ -73,6 +79,7 @@ export default function App() {
 
   useEffect(() => {
     void loadDeletedRunHistoryEvents();
+    if (isTauri()) void loadHistoryRecoveryNotice().catch(error => useAppStore.setState({ editorError: errorMessage(error) }));
   }, []);
 
   // 启动后静默检查一次更新；发现新版本时点亮标题栏「更新」按钮，失败不打扰用户。
@@ -132,6 +139,9 @@ export default function App() {
   return (
     <div className="app">
       <UnsavedDialog />
+      <dialog ref={quitDialog} className="unsaved-dialog" aria-labelledby="quit-progress" onCancel={(event) => event.preventDefault()}>
+        <p id="quit-progress" role="status">{i18n.t("app.quitting")}</p>
+      </dialog>
       <ShortcutsDialog />
       <WorkspaceRunDialogs />
       <RunHistoryDialogs />

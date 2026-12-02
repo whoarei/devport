@@ -4,7 +4,7 @@ import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { api, localWorkspace, deviceWorkspace, type DeviceProfile, type RunEvent, type RunStatus, type WorkspaceRunRequest } from "../src/api";
 import { useAppStore } from "../src/store";
-import { useWorkspaceRunStore, workspaceSourceCurrent } from "../src/workspaceRunStore";
+import { requestRunStop, useWorkspaceRunStore, workspaceSourceCurrent } from "../src/workspaceRunStore";
 import { useTerminalStore } from "../src/terminalStore";
 import { commandLabel, commandsFor, inferModule, workspaceKey } from "../src/workspaceRun";
 import { workspaceRunMenu } from "../src/workspaceRunMenu";
@@ -44,6 +44,98 @@ function receive(events: RunEvent[]) {
   useAppStore.getState().handleRunEvents(events);
   useWorkspaceRunStore.getState().events(events);
 }
+
+function syncStatus(state: string, id = "sync"): RunStatus {
+  return { ...preparationStatus(state, id), workspace_sync_only: true };
+}
+
+test("Sync and Run saves once, waits for its own successful sync, and runs the chosen command and settings", async (t) => {
+  setup(t);
+  const steps: string[] = [];
+  useAppStore.setState({ saveAllDirty: async (workspaceOnly) => { assert.equal(workspaceOnly, true); steps.push("save"); return true; } });
+  useWorkspaceRunStore.getState().preference({ env: { EXAMPLE: "original" }, timeout_secs: 37 });
+  t.mock.method(api, "syncWorkspace", async (source, id, revision) => {
+    assert.deepEqual(source, workspace);
+    assert.equal(id, "a"); assert.equal(revision, "rev-a");
+    steps.push("sync");
+    receive([{ type: "status", status: syncStatus("syncing") }]);
+    return "sync";
+  });
+  const source = { type: "file" as const, path: command.entry.path };
+  t.mock.method(api, "runWorkspace", async (request: WorkspaceRunRequest) => {
+    steps.push("run"); assert.equal(request.device_id, "a"); assert.equal(request.operation, "run");
+    assert.deepEqual(request.command, command); assert.deepEqual(request.source, source);
+    assert.deepEqual(request.settings.env, { EXAMPLE: "original" }); assert.equal(request.settings.timeout_secs, 37);
+    return "id";
+  });
+  const launched = useWorkspaceRunStore.getState().start(command, source, workspace, "sync_and_run");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(steps, ["save", "sync"]); assert.equal(useAppStore.getState().activeRunId, "sync");
+  assert.equal(useAppStore.getState().starting, false, "the user can stop the sync or quit");
+  useWorkspaceRunStore.getState().preference({ env: {}, timeout_secs: 0 });
+  receive([{ type: "status", status: syncStatus("exited", "other") }]);
+  assert.deepEqual(steps, ["save", "sync"]);
+  receive([{ type: "resync", statuses: [syncStatus("exited")] }]);
+  assert.equal(await launched, "id");
+  assert.deepEqual(steps, ["save", "sync", "run"]); assert.equal(useAppStore.getState().activeRunId, "id");
+});
+
+for (const reason of ["failed", "stopping", "stop requested", "canceled", "target", "workspace", "edited and saved", "quit", "updates"] as const) {
+  test(`Sync and Run skips execution after ${reason} even if a success arrives later`, async (t) => {
+    setup(t);
+    t.mock.method(api, "syncWorkspace", async () => { receive([{ type: "status", status: syncStatus("syncing") }]); return "sync"; });
+    const run = t.mock.method(api, "runWorkspace", async () => "unexpected");
+    const launched = useWorkspaceRunStore.getState().start(command, undefined, workspace, "sync_and_run");
+    await new Promise(resolve => setImmediate(resolve));
+    switch (reason) {
+      case "target": useAppStore.setState({ selectedDeviceId: "b" }); useAppStore.setState({ selectedDeviceId: "a" }); break;
+      case "workspace": useAppStore.setState({ workspace: localWorkspace("/other") }); break;
+      case "quit": useAppStore.setState({ quitPhase: "reviewing" }); useAppStore.setState({ quitPhase: null }); break;
+      case "updates": useAppStore.setState({ updating: true }); break;
+      case "edited and saved": {
+        const tab = { name: command.entry.path, fileContent: "updated", savedContent: "", revision: "v1", eol: "lf", bom: false, language: "python", conflict: false, generation: 1 } as const;
+        useAppStore.setState({ openTabs: [tab] });
+        useAppStore.setState({ openTabs: [{ ...tab, savedContent: tab.fileContent }] });
+        break;
+      }
+      case "stop requested":
+        t.mock.method(api, "stopRun", async () => {});
+        await requestRunStop("sync");
+        break;
+      default: receive([{ type: "status", status: syncStatus(reason) }]);
+    }
+    receive([{ type: "status", status: syncStatus("exited") }]);
+    await assert.rejects(launched); assert.equal(run.mock.callCount(), 0); assert.equal(useAppStore.getState().starting, false);
+  });
+}
+
+test("Sync and Run handles sync completion before the IPC reply and never syncs after a failed save", async (t) => {
+  setup(t);
+  const sync = t.mock.method(api, "syncWorkspace", async () => { receive([{ type: "status", status: syncStatus("exited") }]); return "sync"; });
+  const run = t.mock.method(api, "runWorkspace", async () => "id");
+  useAppStore.setState({ saveAllDirty: async () => false });
+  await assert.rejects(useWorkspaceRunStore.getState().start(command, undefined, workspace, "sync_and_run"));
+  assert.equal(sync.mock.callCount(), 0); assert.equal(run.mock.callCount(), 0);
+  useAppStore.setState({ saveAllDirty: async () => true });
+  await useWorkspaceRunStore.getState().start(command, undefined, workspace, "sync_and_run");
+  assert.equal(run.mock.callCount(), 1);
+});
+
+test("workspace file and argument entries offer Sync and Run only for a copied workspace", async (t) => {
+  setup(t);
+  t.mock.method(React, "useSyncExternalStore", (_subscribe, snapshot) => snapshot());
+  const label = i18n.t("workspaceSync.andRun");
+  const launch = t.mock.fn();
+  useWorkspaceRunStore.setState({ syncAndRun: launch, args: { workspace, command, module: false } });
+  const entry = (await workspaceRunMenu(workspace, command.entry.path, false)).find(row => row !== "separator" && row.label === label);
+  assert.ok(entry && entry !== "separator" && !entry.disabled);
+  entry.onSelect?.();
+  assert.deepEqual(launch.mock.calls[0].arguments, [{ entry: command.entry, args: [] }, { type: "file", path: command.entry.path }]);
+  assert.ok(renderToStaticMarkup(createElement(WorkspaceRunDialogs)).includes(label));
+  useAppStore.setState({ devices: [{ ...device("a"), transport: "local" }] });
+  assert.ok(!(await workspaceRunMenu(workspace, command.entry.path, false)).some(row => row !== "separator" && row.label === label));
+  assert.ok(!renderToStaticMarkup(createElement(WorkspaceRunDialogs)).includes(label));
+});
 
 test.before(async () => { await i18n.changeLanguage("zh"); });
 test("multiline arguments preserve spaces, quotes and shell syntax while ignoring only empty lines", () => {

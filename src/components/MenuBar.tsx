@@ -23,6 +23,7 @@ import { shortcutLabel, type AppCommandId, type ShortcutContext } from "../short
 import { useCommandUiStore } from "../commandUiStore";
 import { openQuickSsh } from "../quickSsh";
 import { AccentDialog } from "./AccentDialog";
+import { hasWorkspaceCopyTarget } from "../workspaceRun";
 
 interface MenuEntry {
   type?: "item" | "checkbox" | "separator";
@@ -120,6 +121,7 @@ export function MenuBar({ uiZoom, onUiZoom, onAbout, onCheckUpdate }: {
   const resetLayout = useAppStore((state) => state.resetLayout);
   const recentWorkspaces = useAppStore((state) => state.recentWorkspaces);
   const workspace = useAppStore((state) => state.workspace);
+  const showSyncAndRun = useAppStore(hasWorkspaceCopyTarget);
   const devices = useAppStore((state) => state.devices);
   const fileDevices = devices.filter((device) => device.transport === "ssh" || device.transport === "wsl");
   const openFile = useAppStore((state) => state.activeFile);
@@ -234,6 +236,7 @@ export function MenuBar({ uiZoom, onUiZoom, onAbout, onCheckUpdate }: {
       label: t("shortcuts.runMenu"),
       entries: [
         commandEntry("runFile", t("shortcuts.runFile"), { area: "editor", filePath: openFile ?? undefined }),
+        ...(showSyncAndRun ? [{ ...commandEntry("runFile", t("workspaceSync.andRun"), { area: "editor", filePath: openFile ?? undefined, syncFirst: true }), shortcut: undefined }] : []),
         commandEntry("runWithArgs", t("shortcuts.runWithArgs"), { area: "editor", filePath: openFile ?? undefined }),
         { type: "separator" },
         { ...commandEntry("rerun", t("shortcuts.rerun"), runContext), title: currentRun ? `${currentRun.label} @ ${currentRun.device_name}` : undefined },

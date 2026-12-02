@@ -16,6 +16,7 @@ import { useCommandUiStore } from "../commandUiStore";
 import { useTerminalStore } from "../terminalStore";
 import { attachTerminalCopyOnSelect } from "../terminalCopyOnSelect";
 import { executeAppCommand, appCommandEnabled } from "../appCommands";
+import { requestRunStop } from "../workspaceRunStore";
 import { Icon } from "./Icon";
 import { EmptyState } from "./EmptyState";
 
@@ -176,7 +177,7 @@ export function RunConsole({ collapsed, autoFocus = true }: { collapsed: boolean
         label: t("ctxmenu.stopRun"),
         danger: true,
         disabled: !(activeRun && isActiveRun(activeRun)),
-        onSelect: () => { if (activeRunId) void api.stopRun(activeRunId).catch(() => {}); },
+        onSelect: () => { if (activeRunId) void requestRunStop(activeRunId).catch(() => {}); },
       },
     ];
     setMenu({ ...contextMenuPosition(event.clientX, event.clientY, entries.length), entries });

@@ -1,8 +1,8 @@
-import { api, errorMessage, type WorkspaceCommand } from "./api";
+import { errorMessage, type WorkspaceCommand } from "./api";
 import { useAppStore } from "./store";
 import { anyDirty, dirtyTab, uploadBusy } from "./editorDocument";
-import { useWorkspaceRunStore } from "./workspaceRunStore";
-import { commandsFor } from "./workspaceRun";
+import { requestRunStop, useWorkspaceRunStore, workspaceSyncBlocked } from "./workspaceRunStore";
+import { commandsFor, hasWorkspaceCopyTarget } from "./workspaceRun";
 import { useRunHistoryStore } from "./runHistoryStore";
 import { useTerminalStore } from "./terminalStore";
 import { isActiveRun, workspaceSyncActive } from "./runState";
@@ -36,7 +36,8 @@ export function appCommandEnabled(id: AppCommandId, context: ShortcutContext = {
     case "saveFile": return !busy && !uploadBusy(app) && (!!app.workspace || !!tab?.source) && !!tab && dirtyTab(tab);
     case "saveAll": return !busy && !uploadBusy(app) && (!!app.workspace || app.openTabs.some((tab) => tab.source)) && anyDirty(app);
     case "closeFile": return !busy && !!tab;
-    case "runFile": case "runWithArgs": return !busy && !workspaceSyncActive(app.runs) && !(context.area === "editor" && tab?.source) && !!app.workspace && !!scriptCommand(context.filePath ?? (context.area === "editor" ? activeFile() : undefined));
+    case "runFile": case "runWithArgs": return !busy && !workspaceSyncActive(app.runs) && !(context.area === "editor" && tab?.source) && !!app.workspace && !!scriptCommand(context.filePath ?? (context.area === "editor" ? activeFile() : undefined))
+      && (!context.syncFirst || hasWorkspaceCopyTarget(app) && !workspaceSyncBlocked(app));
     case "rerun": { const run = commandRun(context); return !busy && !workspaceSyncActive(app.runs) && !history.busy && !!run?.replay && !isActiveRun(run); }
     case "stop": { const run = commandRun(context); return !app.updating && !!run && isActiveRun(run); }
     case "newTerminal": return !app.updating && !app.guarding && !terminals.shuttingDown && terminals.tabs.length < 8
@@ -54,7 +55,9 @@ const actions: Record<AppCommandId, (context: ShortcutContext) => unknown> = {
   closeFile: () => useAppStore.getState().closeFile(),
   runFile: context => {
     const path = (context.filePath ?? activeFile())!;
-    useWorkspaceRunStore.getState().run(scriptCommand(path)!, { type: "file", path });
+    const state = useWorkspaceRunStore.getState();
+    const submit = context.syncFirst ? state.syncAndRun : state.run;
+    submit(scriptCommand(path)!, { type: "file", path });
   },
   runWithArgs: context => {
     const path = (context.filePath ?? activeFile())!;
@@ -65,7 +68,7 @@ const actions: Record<AppCommandId, (context: ShortcutContext) => unknown> = {
     useWorkspaceRunStore.setState({ args: { workspace: useAppStore.getState().workspace!, command, source, module: false } });
   },
   rerun: context => useRunHistoryStore.getState().rerun(commandRun(context)!, "original"),
-  stop: context => api.stopRun(commandRun(context)!.run_id),
+  stop: context => requestRunStop(commandRun(context)!.run_id),
   newTerminal: () => {
     const device = defaultTerminalDevice();
     revealConsolePanel();

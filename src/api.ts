@@ -334,6 +334,7 @@ export function errorMessage(error: unknown): string {
 }
 
 export const api = {
+  quitApplication: (runIds: string[], transferIds: string[]) => invoke<void>("quit_application", { runIds, transferIds }),
   takeWorkspaceLaunch: () => invoke<WorkspaceOpenRequest | null>("take_workspace_launch"),
   readWorkEnvironment: () => invoke<WorkEnvironment | null>("read_work_environment"),
   saveWorkEnvironment: (snapshot: WorkEnvironment) => invoke<void>("save_work_environment", { snapshot }),
@@ -435,6 +436,7 @@ export const api = {
     invoke<RunStatus | null>("get_run_status", { runId }),
   listRunningRuns: () => invoke<RunStatus[]>("list_running_runs"),
   getRunHistory: () => invoke<RunStatus[]>("get_run_history"),
+  getHistoryRecoveryNotice: () => invoke<{ directory: string; session_only: boolean } | null>("get_history_recovery_notice"),
   deleteRunHistory: (runId: string) => invoke<void>("delete_run_history", { runId }),
   archiveRunHistory: (runIds: string[]) => invoke<DeletedRunHistory | null>("archive_run_history", { runIds }),
   listDeletedRunHistory: () => invoke<DeletedRunHistory[]>("list_deleted_run_history"),

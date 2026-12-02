@@ -208,6 +208,15 @@ impl russh_sftp::server::Handler for Sftp {
     ) -> Result<p::Status, StatusCode> {
         Ok(status(id))
     }
+    async fn setstat(
+        &mut self,
+        id: u32,
+        path: String,
+        _: p::FileAttributes,
+    ) -> Result<p::Status, StatusCode> {
+        fs::metadata(self.path(&path)?).map_err(io)?;
+        Ok(status(id))
+    }
     async fn read(
         &mut self,
         id: u32,
@@ -314,6 +323,65 @@ impl russh_sftp::server::Handler for Sftp {
             return std::future::pending().await;
         }
         Ok(p::Packet::Status(status(id)))
+    }
+}
+
+#[tokio::test]
+async fn ssh_editor_saves_atomically_and_preserves_the_original_on_failure() {
+    use devport::remote_workspace::ssh::SshWorkspace;
+    use std::sync::atomic::AtomicBool;
+
+    for supported in [true, false] {
+        let fixture = Fixture::new(Behavior {
+            no_overwrite: !supported,
+            fail_workspace_commit_once: Some(Arc::new(AtomicBool::new(true))),
+            ..Default::default()
+        })
+        .await;
+        let dir = fixture.remote.join("workspace");
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("b.py");
+        fs::write(&file, b"old").unwrap();
+        let device = DeviceStore::new(&fixture.config).get("test").unwrap();
+        let workspace = SshWorkspace::connect(&device, &fixture.config, "/data/workspace")
+            .await
+            .unwrap();
+        let old = workspace.read("b.py").await.unwrap();
+        let error = workspace
+            .write("b.py", b"new", &old.revision)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.code,
+            if supported {
+                "permission"
+            } else {
+                "unsupported"
+            }
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        if supported {
+            let saved = workspace
+                .write("b.py", b"new", &old.revision)
+                .await
+                .unwrap();
+            assert_eq!(fs::read(&file).unwrap(), b"new");
+            assert_eq!(
+                workspace.read("b.py").await.unwrap().revision,
+                saved.revision
+            );
+            assert_eq!(
+                workspace
+                    .write("b.py", b"stale edit", &old.revision)
+                    .await
+                    .unwrap_err()
+                    .code,
+                "conflict"
+            );
+            assert_eq!(fs::read(&file).unwrap(), b"new");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        }
     }
 }
 

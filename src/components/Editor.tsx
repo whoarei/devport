@@ -203,7 +203,7 @@ export function Editor({ collapsed = false, onToggleCollapse }: { collapsed?: bo
   const state = useAppStore(useShallow((s) => ({ tabs: s.openTabs, activeFile: s.activeFile,
     loading: s.loading, saving: s.saving, starting: s.starting, guarding: s.guarding,
     workspace: s.workspace, devices: s.devices, workspaceMutating: s.workspaceMutating,
-    updating: s.updating,
+    updating: s.updating, quitPhase: s.quitPhase,
     error: s.editorError, uploadBusy: uploadBusy(s) })));
   const [cursor, setCursor] = useState("1:1");
   const [tabMenu, setTabMenu] = useState<{
@@ -215,7 +215,7 @@ export function Editor({ collapsed = false, onToggleCollapse }: { collapsed?: bo
   useRevealActiveTab(tabStrip, state.activeFile);
   const tabId = (name: string) => `editor-tab-${encodeURIComponent(name)}`;
   const panelId = (name: string) => `editor-panel-${encodeURIComponent(name)}`;
-  const locked = state.loading || state.starting || state.guarding;
+  const locked = state.loading || state.starting || state.guarding || !!state.quitPhase;
   const active = state.tabs.find((tab) => tab.name === state.activeFile);
   const actionableError = !!active?.conflict || active?.loaded === false;
   useEffect(() => {

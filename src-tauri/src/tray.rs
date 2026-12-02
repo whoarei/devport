@@ -30,6 +30,64 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case", tag = "code", content = "detail")]
+pub enum QuitError {
+    Busy,
+    ActivityChanged,
+    StopTimeout,
+    Cleanup(String),
+}
+
+/// The window stays open on failure. Hold off new launches until all approved work
+/// has finished and the webview has been destroyed.
+#[tauri::command]
+pub async fn quit_application(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, crate::commands::AppState>,
+    updates: tauri::State<'_, crate::update::UpdateState>,
+    run_ids: Vec<String>,
+    transfer_ids: Vec<String>,
+) -> Result<(), QuitError> {
+    let mut quit_committed = updates.try_block_launches().ok_or(QuitError::Busy)?;
+    if state
+        .transfer_manager
+        .summaries()
+        .iter()
+        .any(|t| crate::file_transfer::active(&t.state) && !transfer_ids.contains(&t.id))
+    {
+        return Err(QuitError::ActivityChanged);
+    }
+    let stopped = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        state.run_manager.stop_for_quit(&run_ids),
+    )
+    .await
+    .map_err(|_| QuitError::StopTimeout)?
+    .map_err(|e| QuitError::Cleanup(e.to_string()))?;
+    if !stopped {
+        return Err(QuitError::ActivityChanged);
+    }
+    if !transfer_ids.is_empty() {
+        state
+            .transfer_manager
+            .cancel_all()
+            .await
+            .map_err(|e| QuitError::Cleanup(e.message))?;
+    }
+    state
+        .terminal_manager
+        .close_all()
+        .await
+        .map_err(|e| QuitError::Cleanup(e.to_string()))?;
+    state.port_forwards.stop_all().await;
+    window
+        .destroy()
+        .map_err(|e| QuitError::Cleanup(e.to_string()))?;
+    *quit_committed = true;
+    Ok(())
+}
+
 pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItemBuilder::with_id(MENU_SHOW, "显示主窗口").build(app)?;
     let autostart = CheckMenuItemBuilder::with_id(MENU_AUTOSTART, "开机自启动")

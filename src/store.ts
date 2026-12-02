@@ -13,6 +13,7 @@ import { focusRunConsole } from "./consoleTabs";
 import { applyDeviceEditorMutation, deviceEditorTargets, editorFileKey, editorFileSource, editorFileTitle, editorSourceCurrent, editorPathInWorkspace, workspaceEditorDirty, type EditorFileSource } from "./editorSources";
 
 interface AppState {
+  quitPhase: "reviewing" | "closing" | null;
   updating: boolean;
   /** 启动时静默检查发现的可用更新（驱动标题栏「更新」按钮） */
   availableUpdate: AppUpdateInfo | null;
@@ -207,6 +208,7 @@ let deviceListEpoch = 0;
 
 export const useAppStore = create<AppState>((set, get) => ({
   updating: false,
+  quitPhase: null,
   availableUpdate: null,
   devices: [],
   selectedDeviceId: null,
@@ -545,7 +547,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   editContent: (name, content) => {
-    if (get().loading || get().starting || get().guarding) return;
+    if (get().loading || get().starting || get().guarding || get().quitPhase) return;
     set((s) => ({ openTabs: withTab(s.openTabs, name, (tab) => tab.fileContent === content ? tab : ({ ...tab, fileContent: content, preview: false, discardRecovery: false,
       recovery: tab.loaded === false ? tab.recovery : undefined })) }));
   },

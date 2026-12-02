@@ -1,8 +1,9 @@
 use super::{error, host::Handle, relative, Attributes, Entry, Result, CHUNK, ENTRY_LIMIT};
+use crate::ssh::filesync::{atomic_replace, open_sftp_stream, POSIX_RENAME};
 use crate::{device::DeviceProfile, ssh::client::SshConnection};
 use russh_sftp::{
     client::{error::Error, RawSftpSession},
-    protocol::{FileAttributes, OpenFlags, Packet, StatusCode},
+    protocol::{FileAttributes, OpenFlags, StatusCode},
 };
 use std::{
     path::Path,
@@ -191,17 +192,11 @@ impl SshHost {
         path: &str,
         create: bool,
     ) -> Result<Self> {
-        let channel = connection
-            .handle
-            .channel_open_session()
-            .await
-            .map_err(|e| error("io", e.to_string()))?;
-        channel
-            .request_subsystem(true, "sftp")
+        let stream = open_sftp_stream(&connection)
             .await
             .map_err(|e| error("io", e.to_string()))?;
         let (closed, _) = watch::channel(false);
-        let session = RawSftpSession::new(Monitored::new(channel.into_stream(), closed.clone()));
+        let session = RawSftpSession::new(Monitored::new(stream, closed.clone()));
         session.set_timeout(60);
         let version = monitored(&closed, session.init()).await.map_err(map)?;
         if version.version != 3 {
@@ -267,7 +262,7 @@ impl SshHost {
             session,
             closed,
             root,
-            overwrite: has("posix-rename@openssh.com"),
+            overwrite: has(POSIX_RENAME),
             hardlink: has("hardlink@openssh.com"),
             fsync: has("fsync@openssh.com"),
             hash_acceleration: None,
@@ -468,22 +463,9 @@ impl SshHost {
             if !self.overwrite {
                 return Err(error("unsupported", "SFTP server lacks atomic overwrite"));
             }
-            let mut data = Vec::new();
-            for path in [temp, target] {
-                data.extend_from_slice(&(path.len() as u32).to_be_bytes());
-                data.extend_from_slice(path.as_bytes());
-            }
-            match monitored(
-                &self.closed,
-                self.session.extended("posix-rename@openssh.com", data),
-            )
-            .await
-            .map_err(map)?
-            {
-                Packet::Status(s) if s.status_code == StatusCode::Ok => Ok(()),
-                Packet::Status(s) => Err(map(Error::Status(s))),
-                _ => Err(error("unknown", "Unexpected commit acknowledgement")),
-            }
+            monitored(&self.closed, atomic_replace(&self.session, &temp, &target))
+                .await
+                .map_err(map)
         } else {
             if !self.hardlink {
                 return Err(error("unsupported", "SFTP server lacks safe publication"));

@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api";
 import { presetRunSessions, useAppStore } from "../store";
-import { useWorkspaceRunStore } from "../workspaceRunStore";
+import { useWorkspaceRunStore, workspaceSyncBlocked } from "../workspaceRunStore";
 import { isActiveRun, runPhaseLabel, runStateLabel } from "../runState";
 import { deviceLabel } from "./DeviceEditor";
 import { RunReplayButton } from "./RunReplayButton";
@@ -32,7 +32,7 @@ export function RunToolbar({ visible = true }: { visible?: boolean } = {}) {
   const device = devices.find((d) => d.id === selectedDeviceId);
   const deviceName = (device && deviceDisplayNames(devices).get(device.id)) || t("run.selectDeviceFirst");
   const running = useAppStore((s) => Object.values(s.runs).some(isActiveRun));
-  const syncBlocked = useAppStore((s) => s.updating || s.loading || s.saving || s.starting || s.guarding || s.workspaceMutating);
+  const syncBlocked = useAppStore(workspaceSyncBlocked);
   const canSync = workspace && device?.revision && needsWorkspaceCopy(workspace, device);
   const session = activeRunId ? feature.sessions[activeRunId] : null;
   const preset = activeRunId ? presetRunSessions.get(activeRunId) : null;
@@ -70,7 +70,7 @@ export function RunToolbar({ visible = true }: { visible?: boolean } = {}) {
         </button>
         {device?.temporary && <SaveTemporaryDevice key={device.id} device={device}
           onSaveErrorChange={(message) => setSaveError(message ? { deviceId: device.id, message } : null)} />}
-        {canSync && <button type="button" className="run-tool run-sync" disabled={syncBlocked || running} onMouseDown={preserveContentFocus}
+        {canSync && <button type="button" className="run-tool run-sync" disabled={syncBlocked} onMouseDown={preserveContentFocus}
           aria-label={t("workspaceSync.action")} title={t(running ? "workspaceSync.running" : "workspaceSync.action")}
           onClick={() => void feature.syncWorkspace()}><Icon name="refresh" /><span>{t("workspaceSync.action")}</span></button>}
         <button type="button" className={feature.infoError ? "run-tool has-error" : "run-tool"} disabled={!workspace}

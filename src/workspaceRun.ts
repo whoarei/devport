@@ -5,6 +5,10 @@ export const workspaceSourceRevision = (w: WorkspaceRef | null, devices: DeviceP
   w?.type === "device" ? devices.find((device) => device.id === w.device_id)?.revision ?? "missing" : null;
 export const needsWorkspaceCopy = (workspace: WorkspaceRef, device: DeviceProfile): boolean =>
   workspace.type === "local" ? device.transport !== "local" : workspace.device_id !== device.id;
+export function hasWorkspaceCopyTarget(state: { workspace: WorkspaceRef | null; selectedDeviceId: string | null; devices: DeviceProfile[] }): boolean {
+  const target = state.devices.find((device) => device.id === state.selectedDeviceId);
+  return !!(state.workspace && target?.revision && needsWorkspaceCopy(state.workspace, target));
+}
 export const commandLabel = (c: WorkspaceCommand) => c.entry.type === "python_module" ? `python -m ${c.entry.name}` : c.entry.path;
 export const pythonVersionMatches = (request: string, actual: string) =>
   /^\d+\.\d+(\.\d+)?$/.test(request) && /^\d+\.\d+\.\d+$/.test(actual)

@@ -15,24 +15,34 @@ const RELEASES_URL: &str = "https://github.com/whoarei/devport/releases/latest";
 pub struct UpdateState {
     // Serialize checks/installs and pin the exact metadata the user reviewed.
     checked: Mutex<Option<Update>>,
-    run_gate: RwLock<()>,
+    // True once the native event loop has accepted destruction of the main window.
+    quit_committed: RwLock<bool>,
 }
 
 impl UpdateState {
-    pub fn allow_run(&self) -> Result<RwLockReadGuard<'_, ()>> {
-        self.run_gate
+    pub fn allow_run(&self) -> Result<RwLockReadGuard<'_, bool>> {
+        self.quit_committed
             .try_read()
-            .map_err(|_| RunnerError::Update("正在升级，请等待应用重新启动".into()))
+            .ok()
+            .filter(|committed| !**committed)
+            .ok_or_else(|| RunnerError::Update("应用正在更新或退出".into()))
+    }
+
+    /// Hold the same gate as installation, from the final activity check through teardown.
+    pub(crate) fn try_block_launches(&self) -> Option<RwLockWriteGuard<'_, bool>> {
+        self.quit_committed
+            .try_write()
+            .ok()
+            .filter(|committed| !**committed)
     }
 
     fn begin_install(
         &self,
         has_active_runs: impl FnOnce() -> bool,
-    ) -> Result<RwLockWriteGuard<'_, ()>> {
-        let guard = self
-            .run_gate
-            .try_write()
-            .map_err(|_| RunnerError::Update("任务正在启动或应用正在升级，请稍后重试".into()))?;
+    ) -> Result<RwLockWriteGuard<'_, bool>> {
+        let guard = self.try_block_launches().ok_or_else(|| {
+            RunnerError::Update("任务正在启动或应用正在更新、退出，请稍后重试".into())
+        })?;
         if has_active_runs() {
             return Err(RunnerError::Update(
                 "请先停止所有运行任务并关闭终端，再安装更新".into(),
@@ -299,17 +309,26 @@ mod tests {
     }
 
     #[test]
-    fn install_gate_blocks_runs_and_releases_on_failure() {
+    fn install_and_quit_block_new_launches_and_release_the_gate_on_failure() {
         let state = UpdateState::default();
         let start = state.allow_run().unwrap();
         assert!(state.begin_install(|| false).is_err());
+        assert!(state.try_block_launches().is_none());
         drop(start);
         assert!(state.begin_install(|| true).is_err());
         let install = state.begin_install(|| false).unwrap();
+        assert!(state.try_block_launches().is_none());
         assert!(state.allow_run().is_err());
         assert!(state.begin_install(|| false).is_err());
         drop(install);
+        let quit = state.try_block_launches().unwrap();
+        assert!(state.allow_run().is_err());
+        assert!(state.begin_install(|| false).is_err());
+        drop(quit);
         assert!(state.allow_run().is_ok());
+        *state.try_block_launches().unwrap() = true;
+        assert!(state.allow_run().is_err());
+        assert!(state.begin_install(|| false).is_err());
     }
 
     #[test]

@@ -1,49 +1,59 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { errorMessage } from "./api";
+import { ask, message } from "@tauri-apps/plugin-dialog";
+import { api, errorMessage } from "./api";
 import { useAppStore } from "./store";
-import { useTerminalStore } from "./terminalStore";
 import { transferActive, transferApi } from "./transferApi";
-import { forwardApi } from "./portForwarding";
 import i18n from "./i18n";
 import { flushWorkEnvironment } from "./workEnvironment";
 
-let quitting = false;
+function quitError(error: unknown): string {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    switch (error.code) {
+      case "busy": return i18n.t("app.quitBusy");
+      case "activity_changed": return i18n.t("app.quitChanged");
+      case "stop_timeout": return i18n.t("app.quitStopTimeout");
+    }
+    if ("detail" in error) return String(error.detail);
+  }
+  return errorMessage(error);
+}
 
-/**
- * 真正的退出路径（托盘「退出」/ 菜单「文件 → 退出」）：先把窗口带回前台，
- * 再走与窗口关闭一致的守卫——未保存确认、关闭全部终端，最后销毁窗口。
- * 窗口 X / 标题栏关闭不走这里，它们只隐藏到托盘（见 App.tsx）。
- */
+/** The menu and tray share this flow. Closing the window with X only hides it. */
 export async function requestQuit(): Promise<void> {
-  if (quitting) return;
-  const appWindow = getCurrentWindow();
-  try {
-    await appWindow.show();
-    await appWindow.unminimize();
-    await appWindow.setFocus();
-  } catch { /* 窗口操作失败不阻止退出守卫 */ }
   const state = useAppStore.getState();
-  if (state.loading || state.saving || state.starting || state.guarding || state.updating) return;
-  quitting = true;
+  if (state.quitPhase || state.loading || state.saving || state.starting || state.guarding || state.updating || state.workspaceMutating) return;
+  useAppStore.setState({ quitPhase: "reviewing" });
   let destroyed = false;
   try {
-    if (await state.confirmAllUnsaved()) {
-      const transfers = await transferApi.snapshot();
-      if (transfers.some((task) => transferActive(task.state))) {
-        const { ask } = await import("@tauri-apps/plugin-dialog");
-        if (!await ask(i18n.t("transfer.quitConfirm"), { title: i18n.t("transfer.title"), kind: "warning", okLabel: i18n.t("transfer.cancelAndQuit"), cancelLabel: i18n.t("transfer.wait") })) return;
-        await transferApi.cancelAll();
-      }
-      await flushWorkEnvironment();
-      await useTerminalStore.getState().closeAll();
-      await forwardApi.stopAll();
-      await appWindow.destroy();
-      destroyed = true;
+    const appWindow = getCurrentWindow();
+    try {
+      await appWindow.show();
+      await appWindow.unminimize();
+      await appWindow.setFocus();
+    } catch { /* A window manager may deny focus even though the window is visible. */ }
+    if (!await state.confirmAllUnsaved()) return;
+    const [runs, transfers] = await Promise.all([api.listRunningRuns(), transferApi.snapshot()]);
+    if (runs.length) {
+      const tasks = runs.map((run) => `• ${run.label} (${run.device_name})`).join("\n");
+      if (!await ask(i18n.t("app.quitRuns", { tasks }), {
+        title: i18n.t("menu.quit"), kind: "warning", okLabel: i18n.t("app.stopAndQuit"), cancelLabel: i18n.t("app.returnToApp"),
+      })) return;
     }
+    const transferIds = transfers.filter((task) => transferActive(task.state)).map((task) => task.id);
+    if (transferIds.length && !await ask(i18n.t("transfer.quitConfirm"), {
+      title: i18n.t("transfer.title"), kind: "warning", okLabel: i18n.t("transfer.cancelAndQuit"), cancelLabel: i18n.t("transfer.wait"),
+    })) return;
+    useAppStore.setState({ quitPhase: "closing" });
+    await flushWorkEnvironment();
+    await api.quitApplication(runs.map((run) => run.run_id), transferIds);
+    destroyed = true;
   } catch (error) {
-    useAppStore.setState({ editorError: errorMessage(error) });
+    const reason = quitError(error);
+    useAppStore.setState({ editorError: reason });
+    await message(reason, { title: i18n.t("menu.quit"), kind: "error" }).catch(() => {});
   } finally {
-    if (!destroyed) useAppStore.setState((s) => ({ openTabs: s.openTabs.map((tab) => ({ ...tab, discardRecovery: false })) }));
-    quitting = false;
+    if (!destroyed) useAppStore.setState((s) => ({
+      quitPhase: null, openTabs: s.openTabs.map((tab) => tab.discardRecovery ? { ...tab, discardRecovery: false } : tab),
+    }));
   }
 }

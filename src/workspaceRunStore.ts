@@ -1,8 +1,8 @@
 import { create } from "zustand";
-import { api, errorMessage, workspaceRefEquals, type CommandSource, type PythonSelection, type RunEvent, type RunStatus, type RunnerConfigState, type WorkspaceCommand, type WorkspaceCommands, type WorkspaceExecutionSettings, type WorkspacePythonInfo, type WorkspaceRef, type WorkspaceRunRequest, type WorkspaceRunSession } from "./api";
+import { api, errorMessage, workspaceRefEquals, type CommandSource, type DeviceProfile, type PythonSelection, type RunEvent, type RunStatus, type RunnerConfigState, type WorkspaceCommand, type WorkspaceCommands, type WorkspaceExecutionSettings, type WorkspacePythonInfo, type WorkspaceRef, type WorkspaceRunRequest, type WorkspaceRunSession } from "./api";
 import { getWorkspaceGeneration, useAppStore } from "./store";
 import { workspaceEditorDirty } from "./editorSources";
-import { workspaceKey, workspaceSourceRevision, commandLabel, pythonVersionMatches, needsWorkspaceCopy } from "./workspaceRun";
+import { workspaceKey, workspaceSourceRevision, pythonVersionMatches, needsWorkspaceCopy } from "./workspaceRun";
 import { focusRunConsole, revealConsolePanel } from "./consoleTabs";
 import { useTerminalStore } from "./terminalStore";
 import i18n from "./i18n";
@@ -33,8 +33,9 @@ interface State {
   load: () => Promise<void>; refreshCommands: () => Promise<void>; refreshConfig: () => Promise<boolean>; check: () => Promise<void>;
   reportError: (error: unknown) => void;
   preference: (patch: Partial<Preferences>) => void; selectTarget: (id: string | null) => void; selectPython: (python: PythonSelection) => void;
-  start: (command: WorkspaceCommand, source?: CommandSource, workspace?: WorkspaceRef, operation?: WorkspaceRunRequest["operation"]) => Promise<string>;
+  start: (command: WorkspaceCommand, source?: CommandSource, workspace?: WorkspaceRef, action?: WorkspaceRunRequest["operation"] | "sync_and_run") => Promise<string>;
   run: (command: WorkspaceCommand, source?: CommandSource, workspace?: WorkspaceRef) => void;
+  syncAndRun: (command: WorkspaceCommand, source?: CommandSource, workspace?: WorkspaceRef) => void;
   syncWorkspace: () => Promise<void>;
   prepare: (rebuild?: boolean) => Promise<void>; cancelPreparation: () => Promise<void>; syncPreparation: () => void;
   events: (events: RunEvent[]) => void; recover: (id: string) => Promise<void>;
@@ -44,6 +45,80 @@ export function workspaceSourceCurrent(workspace: WorkspaceRef, revision: string
   const app = useAppStore.getState(), state = useWorkspaceRunStore.getState();
   return workspaceRefEquals(workspace, app.workspace) && state.key === workspaceKey(workspace)
     && state.sourceRevision === revision && workspaceSourceRevision(workspace, app.devices) === revision;
+}
+export function workspaceSyncBlocked(state: ReturnType<typeof useAppStore.getState>): boolean {
+  return !!state.quitPhase || state.updating || state.loading || state.saving || state.starting || state.guarding
+    || state.workspaceMutating || Object.values(state.runs).some(isActiveRun);
+}
+async function submitWorkspaceSync(workspace: WorkspaceRef, device: DeviceProfile, sourceRevision: string | null): Promise<string> {
+  const id = await api.syncWorkspace(workspace, device.id, device.revision!, sourceRevision);
+  if (!useAppStore.getState().runs[id]) {
+    const status = await api.getRunStatus(id).catch(() => null);
+    if (!useAppStore.getState().runs[id]) useAppStore.getState().handleRunEvent({ type: "status", status: status ?? {
+      run_id: id, label: "Sync Workspace", device_name: device.name, state: "syncing", exit_code: null,
+      error: null, started_at: new Date().toISOString(), ended_at: null, workspace_sync_only: true,
+    } });
+  }
+  useAppStore.getState().setActiveRun(id);
+  focusRunConsole();
+  return id;
+}
+
+function waitForSuccessfulSync(id: string, checkContext: () => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      try {
+        checkContext();
+        const status = useAppStore.getState().runs[id];
+        if (status?.workspace_sync_only && isActiveRun(status) && status.state !== "stopping") return;
+        if (!status?.workspace_sync_only || status.state !== "exited" || status.exit_code !== 0) {
+          throw new Error(status?.error || i18n.t("workspaceSync.runSkipped"));
+        }
+        unsubscribe();
+        resolve();
+      } catch (error) { unsubscribe(); reject(error); }
+    };
+    const unsubscribe = useAppStore.subscribe(check);
+    check();
+  });
+}
+
+let pendingSyncStop: ((id: string) => void) | undefined;
+export function requestRunStop(id: string): Promise<void> {
+  // The backend may have finished sync just before receiving Stop. Honor the user's
+  // intent locally even if the final successful status is still in the event queue.
+  pendingSyncStop?.(id);
+  return api.stopRun(id);
+}
+
+function watchSyncRun(workspace: WorkspaceRef, device: DeviceProfile, sourceRevision: string | null) {
+  const generation = getWorkspaceGeneration();
+  let interrupted: string | null = null;
+  let syncing = false;
+  let syncId: string | undefined;
+  const stopped = new Set<string>();
+  const onStop = (id: string) => { stopped.add(id); };
+  pendingSyncStop = onStop;
+  const observe = () => {
+    const current = useAppStore.getState();
+    if (current.quitPhase || current.updating || (syncId && stopped.has(syncId))) interrupted ??= i18n.t("workspaceSync.runSkipped");
+    if (getWorkspaceGeneration() !== generation || !workspaceSourceCurrent(workspace, sourceRevision)) interrupted ??= i18n.t("run.errorWorkspaceChanged");
+    if (current.selectedDeviceId !== device.id || current.devices.find(d => d.id === device.id)?.revision !== device.revision) interrupted ??= i18n.t("workspaceSync.targetChanged");
+    if (syncing && workspaceEditorDirty(current)) interrupted ??= i18n.t("workspaceSync.edited");
+  };
+  const unsubscribe = useAppStore.subscribe(observe);
+  return {
+    check() { observe(); if (interrupted) throw new Error(interrupted); },
+    async submit() {
+      syncing = true;
+      syncId = await submitWorkspaceSync(workspace, device, sourceRevision);
+      return syncId;
+    },
+    dispose() {
+      unsubscribe();
+      if (pendingSyncStop === onStop) pendingSyncStop = undefined;
+    },
+  };
 }
 export const useWorkspaceRunStore = create<State>((set, get) => ({
   key: "none", sourceRevision: null, config: null, configError: null, commands: null, historyError: null, preferences: defaults(), info: null, infoError: null, checking: false, cached: false,
@@ -110,7 +185,9 @@ export const useWorkspaceRunStore = create<State>((set, get) => ({
   preference: (patch) => { const preferences = { ...get().preferences, ...patch }; set({ preferences }); try { localStorage.setItem(`runner.settings.v1:${get().key}`, JSON.stringify(preferences)); } catch { /* Session settings remain usable. */ } },
   selectTarget: (id) => { useAppStore.getState().selectDevice(id); get().preference({ target: id ?? undefined }); set({ info: null, infoError: null }); void get().check(); },
   selectPython: (python) => { const id = useAppStore.getState().selectedDeviceId; if (id) { get().preference({ python: { ...get().preferences.python, [id]: python } }); void get().check(); } },
-  start: async (command, source, origin, operation = "run") => {
+  start: async (command, source, origin, action = "run") => {
+    const syncFirst = action === "sync_and_run";
+    const operation = action === "sync_and_run" ? "run" : action;
     set({ launchError: null });
     const initial = useAppStore.getState(), workspace = origin ?? initial.workspace, generation = getWorkspaceGeneration(), sourceRevision = get().sourceRevision;
     if (!workspace || !workspaceRefEquals(workspace, initial.workspace)) throw new Error(i18n.t("run.errorWorkspaceChanged"));
@@ -118,8 +195,14 @@ export const useWorkspaceRunStore = create<State>((set, get) => ({
     if (workspaceSyncActive(initial.runs)) throw new Error(i18n.t("workspaceSync.inProgress"));
     if (initial.loading || initial.saving || initial.starting || initial.guarding || initial.workspaceMutating) throw new Error(i18n.t("run.errorFileBusy"));
     if (!initial.selectedDeviceId) { set({ settingsOpen: true }); throw new Error(i18n.t("run.selectDeviceFirst")); }
+    const originalTarget = initial.devices.find((d) => d.id === initial.selectedDeviceId);
+    if (syncFirst && (!originalTarget?.revision || !needsWorkspaceCopy(workspace, originalTarget))) throw new Error(i18n.t("workspaceSync.targetChanged"));
+    if (syncFirst && Object.values(initial.runs).some(isActiveRun)) throw new Error(i18n.t("workspaceSync.running"));
+    const sync = syncFirst && originalTarget ? watchSyncRun(workspace, originalTarget, sourceRevision) : undefined;
+    let ownsStarting = true;
     useAppStore.setState({ starting: true });
     try {
+      sync?.check();
       if (!await initial.saveAllDirty(true) || workspaceEditorDirty(useAppStore.getState())) throw new Error(i18n.t("run.errorSaveIncomplete"));
       const app = useAppStore.getState(), state = get();
       if (generation !== getWorkspaceGeneration() || !workspaceSourceCurrent(workspace, sourceRevision)) throw new Error(i18n.t("run.errorWorkspaceChanged"));
@@ -129,6 +212,17 @@ export const useWorkspaceRunStore = create<State>((set, get) => ({
       const p = state.preferences;
       const settings: WorkspaceExecutionSettings = { cwd: state.config.config.run_defaults.cwd, env: { ...p.env }, console_mode: device.transport === "serial" ? "pty" : p.console_mode, timeout_secs: p.timeout_secs, ...app.consoleSize, bash: p.bash[device.id] || undefined };
       const request: WorkspaceRunRequest = { workspace: structuredClone(workspace), config_revision: state.config.revision === "session" ? undefined : state.config.revision, device_id: device.id, device_revision: device.revision, command: { entry: structuredClone(command.entry), args: command.args.slice() }, source, python: operation !== "run" ? "project" : p.python[device.id] ?? "device_default", settings, operation };
+      if (sync) {
+        sync.check();
+        const syncId = await sync.submit();
+        ownsStarting = false;
+        useAppStore.setState({ starting: false });
+        await waitForSuccessfulSync(syncId, sync.check);
+        sync.check();
+        if (workspaceSyncBlocked(useAppStore.getState())) throw new Error(i18n.t("run.errorFileBusy"));
+        ownsStarting = true;
+        useAppStore.setState({ starting: true });
+      }
       if (operation !== "run") set((s) => ({ preparation: s.preparation ? { ...s.preparation, deviceId: device.id, deviceRevision: device.revision, deviceName: device.name } : null }));
       const id = await api.runWorkspace(request, sourceRevision);
       set((s) => ({ sessions: { ...s.sessions, [id]: { request, launch: s.sessions[id]?.launch ?? null, warning: s.warnings[id] ?? null } } }));
@@ -141,16 +235,18 @@ export const useWorkspaceRunStore = create<State>((set, get) => ({
       else get().syncPreparation();
       void get().recover(id);
       return id;
-    } finally { useAppStore.setState({ starting: false }); }
+    } finally {
+      sync?.dispose();
+      if (ownsStarting) useAppStore.setState({ starting: false });
+    }
   },
   run: (command, source, workspace) => { void get().start(command, source, workspace).catch((e) => get().reportError(e)); },
+  syncAndRun: (command, source, workspace) => { void get().start(command, source, workspace, "sync_and_run").catch((e) => get().reportError(e)); },
   syncWorkspace: async () => {
     const initial = useAppStore.getState();
     const { workspace } = initial;
     const device = initial.devices.find((candidate) => candidate.id === initial.selectedDeviceId);
-    if (!workspace || !device?.revision || !needsWorkspaceCopy(workspace, device) || initial.updating
-      || initial.loading || initial.saving || initial.starting || initial.guarding || initial.workspaceMutating
-      || Object.values(initial.runs).some(isActiveRun)) return;
+    if (!workspace || !device?.revision || !needsWorkspaceCopy(workspace, device) || workspaceSyncBlocked(initial)) return;
     const generation = getWorkspaceGeneration();
     const sourceRevision = workspaceSourceRevision(workspace, initial.devices);
     set({ launchError: null });
@@ -166,16 +262,7 @@ export const useWorkspaceRunStore = create<State>((set, get) => ({
       if (current.selectedDeviceId !== device.id || current.devices.find(({ id }) => id === device.id)?.revision !== device.revision) {
         throw new Error(i18n.t("workspaceSync.targetChanged"));
       }
-      const id = await api.syncWorkspace(workspace, device.id, device.revision, sourceRevision);
-      if (!useAppStore.getState().runs[id]) {
-        const status = await api.getRunStatus(id).catch(() => null);
-        if (!useAppStore.getState().runs[id]) useAppStore.getState().handleRunEvent({ type: "status", status: status ?? {
-          run_id: id, label: "Sync Workspace", device_name: device.name, state: "syncing", exit_code: null,
-          error: null, started_at: new Date().toISOString(), ended_at: null, workspace_sync_only: true,
-        } });
-      }
-      useAppStore.getState().setActiveRun(id);
-      focusRunConsole();
+      await submitWorkspaceSync(workspace, device, sourceRevision);
     } catch (error) {
       get().reportError(error);
     } finally {

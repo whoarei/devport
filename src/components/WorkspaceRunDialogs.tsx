@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEventHandler, type R
 import { useTranslation } from "react-i18next";
 import { api, errorMessage, type LocalShellInfo, type PythonProbe } from "../api";
 import { useAppStore, workspaceLabel } from "../store";
-import { useWorkspaceRunStore, workspaceSourceCurrent, preparationActive } from "../workspaceRunStore";
-import { commandLabel, commandsFor, validModule, workspaceKey, workspaceSourceRevision } from "../workspaceRun";
+import { useWorkspaceRunStore, workspaceSourceCurrent, preparationActive, workspaceSyncBlocked } from "../workspaceRunStore";
+import { commandLabel, commandsFor, hasWorkspaceCopyTarget, validModule, workspaceKey, workspaceSourceRevision } from "../workspaceRun";
 import { ConfirmDialog, type ConfirmRequest } from "./ConfirmDialog";
 import { missingCommandIds } from "../workspaceRunMenu";
 import { runPhaseLabel, runStateLabel } from "../runState";
@@ -28,16 +28,21 @@ function Modal({ open, title, close, children, onKeyDown, className, heading }: 
 function ArgsDialog() {
   const { t } = useTranslation(), state = useWorkspaceRunStore(), draft = state.args;
   const { devices, selectedDeviceId } = useAppStore();
+  const showSyncAndRun = useAppStore(hasWorkspaceCopyTarget), syncBlocked = useAppStore(workspaceSyncBlocked);
   const [argsText, setArgsText] = useState(""), [name, setName] = useState(""), [error, setError] = useState<string | null>(null);
   useEffect(() => { setArgsText(draft?.command.args.join("\n") ?? ""); setName(draft ? draft.command.entry.type === "python_module" ? draft.command.entry.name : draft.command.entry.path : ""); setError(null); }, [draft]);
   const close = () => useWorkspaceRunStore.setState({ args: null });
   const entry = draft?.module ? { type: "python_module" as const, name } : draft?.editingId && draft.command.entry.type !== "python_module" ? { ...draft.command.entry, path: name } : draft?.command.entry;
   const args = draft?.editingId ? draft.command.args : parseRunArguments(argsText);
   const canSubmit = !!entry && (!draft?.module || validModule(name));
-  const submit = () => {
+  const submit = (syncFirst = false) => {
     if (!draft || !entry || !canSubmit) return;
     if (draft.editingId && state.commands) void api.editWorkspaceCommandEntry(draft.workspace, draft.editingId, entry, state.commands.revision).then((commands) => { if (workspaceSourceCurrent(draft.workspace, state.sourceRevision)) { useWorkspaceRunStore.setState({ commands }); if (useWorkspaceRunStore.getState().args === draft) close(); } }).catch((e) => { if (workspaceSourceCurrent(draft.workspace, state.sourceRevision)) { setError(errorMessage(e)); void state.refreshCommands(); } });
-    else if (workspaceSourceCurrent(draft.workspace, state.sourceRevision)) { state.run({ entry, args }, draft.source, draft.workspace); close(); }
+    else if (workspaceSourceCurrent(draft.workspace, state.sourceRevision)) {
+      const run = syncFirst ? state.syncAndRun : state.run;
+      run({ entry, args }, draft.source, draft.workspace);
+      close();
+    }
   };
   return <Modal open={!!draft} title={t("workspaceRun.withArgs")} close={close} onKeyDown={e => { if (!draft?.editingId) handleRunShortcut(e, submit); }}>
     {draft && <>
@@ -46,7 +51,11 @@ function ArgsDialog() {
     <ArgumentsEditor value={argsText} onChange={setArgsText} disabled={!!draft.editingId} autoFocus={!draft.module && !draft.editingId}
       preview={[...(entry?.type === "python_module" ? ["-m", name] : [entry?.path ?? ""]), ...args]} />
     {error && <div className="runtime-error">{error}</div>}
-    <div className="dialog-actions"><button onClick={close}>{t("dialog.cancel")}</button><button className="primary" disabled={!canSubmit} onClick={submit} title={draft.editingId ? undefined : t("workspaceRun.runShortcut")}>{t(draft.editingId ? "workspaceRun.save" : "run.run")}</button></div>
+    <div className="dialog-actions">
+      <button onClick={close}>{t("dialog.cancel")}</button>
+      {!draft.editingId && showSyncAndRun && <button disabled={!canSubmit || syncBlocked} onClick={() => submit(true)}>{t("workspaceSync.andRun")}</button>}
+      <button className="primary" disabled={!canSubmit} onClick={() => submit()} title={draft.editingId ? undefined : t("workspaceRun.runShortcut")}>{t(draft.editingId ? "workspaceRun.save" : "run.run")}</button>
+    </div>
     </>}
   </Modal>;
 }
@@ -253,6 +262,7 @@ function SettingsDialog() {
 
 function HistoryDialog() {
   const { t } = useTranslation(), state = useWorkspaceRunStore(), history = state.history;
+  const showSyncAndRun = useAppStore(hasWorkspaceCopyTarget), syncBlocked = useAppStore(workspaceSyncBlocked);
   const [error, setError] = useState<string | null>(null), [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [missing,setMissing]=useState<Set<string>>(new Set());
   useEffect(()=>{let current=true;setMissing(new Set());if(history&&state.commands) void missingCommandIds(history.workspace,state.commands.entries).then((ids)=>{if(current)setMissing(ids);});return ()=>{current=false;};},[history,state.commands]);
@@ -262,6 +272,7 @@ function HistoryDialog() {
     <p>{t("workspaceRun.globalDelete")}</p>{(error || state.historyError) && <div className="runtime-error">{error ?? state.historyError}</div>}
     <div className="runner-history">{commandsFor(state.commands?.entries ?? [], history?.source).map((record) => <article key={record.id}><code>{commandLabel(record)}</code>{record.needs_edit && <span className="runtime-error"> · {t("runnerEntry.needsEdit")}</span>}<pre>{JSON.stringify(record.args, null, 2)}</pre><small>{new Date(record.last_used_at).toLocaleString()}</small><div className="runner-inline-actions">
       <button disabled={record.needs_edit || missing.has(record.id)} onClick={() => { if (history && workspaceSourceCurrent(history.workspace, state.sourceRevision)) { state.run(record, history.source, history.workspace); close(); } }}>{t("run.run")}</button>
+      {showSyncAndRun && <button disabled={syncBlocked || record.needs_edit || missing.has(record.id)} onClick={() => { if (history && workspaceSourceCurrent(history.workspace, state.sourceRevision)) { state.syncAndRun(record, history.source, history.workspace); close(); } }}>{t("workspaceSync.andRun")}</button>}
       <button onClick={() => { if (history && workspaceSourceCurrent(history.workspace, state.sourceRevision)) useWorkspaceRunStore.setState({ args: { workspace: history.workspace, command: record, source: history.source, module: record.entry.type === "python_module" }, history: null }); }}>{t("workspaceRun.editRun")}</button>
       <button onClick={() => { if (history && workspaceSourceCurrent(history.workspace, state.sourceRevision)) useWorkspaceRunStore.setState({ args: { workspace: history.workspace, command: record, source: history.source, module: record.entry.type === "python_module", editingId: record.id }, history: null }); }}>{t("runnerEntry.editEntry")}</button>
       <button className="danger" onClick={() => setConfirm({ title: t("workspaceRun.deleteCommand"), message: t("workspaceRun.globalDelete"), confirmLabel: t("workspaceRun.deleteCommand"), danger: true, onCancel: () => setConfirm(null), onConfirm: () => { setConfirm(null); if (history && state.commands && workspaceSourceCurrent(history.workspace, state.sourceRevision)) void api.deleteWorkspaceCommand(history.workspace, record.id, state.commands.revision).then((commands) => { if (workspaceSourceCurrent(history.workspace, state.sourceRevision)) useWorkspaceRunStore.setState({ commands }); }).catch((e) => { if (workspaceSourceCurrent(history.workspace, state.sourceRevision)) { setError(errorMessage(e)); void state.refreshCommands(); } }); } })}>{t("workspaceRun.deleteCommand")}</button>

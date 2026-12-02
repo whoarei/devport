@@ -85,6 +85,15 @@ function reportHistoryError(key: "deleteFailed" | "refreshFailed" | "loadDeleted
   useEventStore.getState().add({ id: `history-error:${key}`, timestamp: Date.now(), title: () => i18n.t(`runHistory.${key}`), message, level: "error" });
 }
 
+export async function loadHistoryRecoveryNotice(): Promise<void> {
+  const notice = await api.getHistoryRecoveryNotice();
+  if (notice) useEventStore.getState().add({
+    id: "history-recovery", timestamp: Date.now(), level: "error",
+    title: () => i18n.t("runHistory.recoveryTitle"),
+    message: () => i18n.t(notice.session_only ? "runHistory.recoverySessionOnly" : "runHistory.recoveryInstructions", { directory: notice.directory }),
+  });
+}
+
 export function loadDeletedRunHistoryEvents(): Promise<void> {
   return serializeHistory(async () => {
     try {

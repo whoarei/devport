@@ -24,6 +24,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc};
 
+mod history;
+pub use history::HistoryRecoveryNotice;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ScriptKind {
@@ -303,7 +306,8 @@ struct RunHandle {
 pub struct RunManager {
     handles: Arc<Mutex<HashMap<String, RunHandle>>>,
     history: Arc<Mutex<VecDeque<RunStatus>>>,
-    history_path: PathBuf,
+    history_files: history::HistoryFiles,
+    history_write_failed: Arc<AtomicBool>,
     logs_dir: PathBuf,
     event_tx: broadcast::Sender<RunEvent>,
     /// 活跃 Run 持有的 Environment lease（00005-python-runtime.md），与 AppState 共享
@@ -406,22 +410,19 @@ const PID_MARKER_SUFFIX: &str = "__";
 
 impl RunManager {
     pub fn new(config_dir: &std::path::Path, event_tx: broadcast::Sender<RunEvent>) -> Self {
-        let history_path = config_dir.join("history.json");
         let logs_dir = config_dir.join("run_logs");
         std::fs::create_dir_all(&logs_dir).ok();
-        let mut history = std::fs::read_to_string(&history_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<VecDeque<RunStatus>>(&s).ok())
-            .unwrap_or_default();
-        // 超出上限的条目连同输出日志一起淘汰
-        for old in trim_history(&mut history) {
-            remove_log(&logs_dir, &old.run_id);
+        let (history_files, mut history) = history::HistoryFiles::open(config_dir, &logs_dir);
+        let evicted = trim_history(&mut history);
+        let write_failed = !evicted.is_empty() && history_files.write(&history).is_err();
+        if history_files.notice.is_none() && !write_failed {
+            prune_orphan_logs(&logs_dir, &history);
         }
-        prune_orphan_logs(&logs_dir, &history);
         Self {
             handles: Arc::new(Mutex::new(HashMap::new())),
             history: Arc::new(Mutex::new(history)),
-            history_path,
+            history_files,
+            history_write_failed: Arc::new(AtomicBool::new(write_failed)),
             logs_dir,
             event_tx,
             leases: Arc::new(LeaseSet::default()),
@@ -434,7 +435,12 @@ impl RunManager {
     /// Never expires recycled history. Only retry logs no longer owned by any saved or live run.
     pub fn cleanup_orphan_logs(&self) {
         let handles = self.handles.lock();
-        let mut retained = self.history.lock().clone();
+        let history = self.history.lock();
+        if self.history_files.notice.is_some() || self.history_write_failed.load(Ordering::Relaxed)
+        {
+            return;
+        }
+        let mut retained = history.clone();
         retained.extend(handles.values().map(|handle| handle.status.clone()));
         prune_orphan_logs(&self.logs_dir, &retained);
     }
@@ -539,32 +545,15 @@ impl RunManager {
             .collect()
     }
 
+    pub fn history_recovery_notice(&self) -> Option<HistoryRecoveryNotice> {
+        self.history_files.notice.clone()
+    }
+
     fn write_history(&self, history: &VecDeque<RunStatus>) -> Result<()> {
-        use std::io::Write;
-        let data = serde_json::to_vec_pretty(history)
-            .map_err(|e| RunnerError::InvalidInput(e.to_string()))?;
-        let parent = self.history_path.parent().unwrap();
-        std::fs::create_dir_all(parent)?;
-        let temp = parent.join(format!(".history-{}.tmp", uuid::Uuid::new_v4()));
-        let result = (|| -> Result<()> {
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options.open(&temp)?;
-            file.write_all(&data)?;
-            file.sync_all()?;
-            drop(file);
-            std::fs::rename(&temp, &self.history_path)?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(temp);
-        }
-        result
+        let result = self.history_files.write(history);
+        self.history_write_failed
+            .store(result.is_err(), Ordering::Relaxed);
+        Ok(result?)
     }
 
     pub fn deleted_history(&self) -> Vec<DeletedRunHistory> {
@@ -719,6 +708,10 @@ impl RunManager {
             ));
         }
         let mut history = self.history.lock();
+        // Unknown IDs can belong to a preserved index that could not be loaded.
+        if !history.iter().any(|run| run.run_id == run_id) {
+            return Ok(());
+        }
         let mut next = history.clone();
         next.retain(|s| s.run_id != run_id);
         self.write_history(&next)?;
@@ -805,7 +798,7 @@ impl RunManager {
         let h = handles
             .get_mut(run_id)
             .ok_or_else(|| RunnerError::RunNotFound(run_id.to_string()))?;
-        if h.status.state == RunState::Stopping {
+        if !h.status.state.is_active() || h.status.state == RunState::Stopping {
             return Ok(());
         }
         h.stop_tx
@@ -825,6 +818,34 @@ impl RunManager {
             .get(run_id)
             .map(|h| h.control.clone())
             .ok_or_else(|| RunnerError::RunNotFound(run_id.to_string()))
+    }
+
+    /// Called under the desktop launch gate. Wait for finish to finalize output and
+    /// history and remove the handle. Return false if an active run wasn't reviewed.
+    pub(crate) async fn stop_for_quit(&self, confirmed: &[String]) -> Result<bool> {
+        if self
+            .list_running()
+            .iter()
+            .any(|run| !confirmed.contains(&run.run_id))
+        {
+            return Ok(false);
+        }
+        let mut events = self.subscribe_events();
+        for id in confirmed {
+            match self.stop(id) {
+                Ok(()) | Err(RunnerError::RunNotFound(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        while !self.handles.lock().is_empty() {
+            match events.recv().await {
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => {
+                    return Err(RunnerError::TaskFailed("Run event channel closed".into()));
+                }
+            }
+        }
+        Ok(true)
     }
 
     fn set_state(&self, run_id: &str, state: RunState) {
@@ -1068,28 +1089,33 @@ impl RunManager {
             ));
         }
         let status = {
-            let mut map = self.handles.lock();
-            match map.get_mut(run_id) {
-                Some(h) => {
-                    h.status.state = state;
-                    h.status.exit_code = exit_code;
-                    h.status.error = error;
-                    h.status.ended_at = Some(Local::now().to_rfc3339());
-                    h.status.output_bytes = h.log_bytes;
-                    h.status.output_truncated = h.log_truncated;
-                    h.status.clone()
-                }
-                None => return,
-            }
+            let handles = self.handles.lock();
+            let Some(handle) = handles.get(run_id) else {
+                return;
+            };
+            // Queries must still see the active handle until history is committed and the
+            // handle (including its serial lease and synchronization guard) is released.
+            let mut status = handle.status.clone();
+            status.state = state;
+            status.exit_code = exit_code;
+            status.error = error;
+            status.ended_at = Some(Local::now().to_rfc3339());
+            status.output_bytes = handle.log_bytes;
+            status.output_truncated = handle.log_truncated;
+            status
         };
         {
             let mut hist = self.history.lock();
             hist.push_front(status.clone());
-            // 淘汰最旧的条目，连同其输出日志一起删除
-            for old in trim_history(&mut hist) {
-                remove_log(&self.logs_dir, &old.run_id);
+            let evicted = trim_history(&mut hist);
+            match self.write_history(&hist) {
+                Ok(()) => {
+                    for old in evicted {
+                        remove_log(&self.logs_dir, &old.run_id);
+                    }
+                }
+                Err(error) => tracing::warn!("could not save history after run {run_id}: {error}"),
             }
-            let _ = self.write_history(&hist);
         }
         // 终态后移除句柄
         self.handles.lock().remove(run_id);
@@ -3609,6 +3635,39 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn quit_stops_only_reviewed_runs_and_waits_for_their_history() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let (events, _) = crate::events::channel();
+        let manager = RunManager::new(&root, events);
+        let (stop_tx, mut stopped) = mpsc::unbounded_channel();
+        manager.handles.lock().insert(
+            "run".into(),
+            RunHandle {
+                stop_tx,
+                ..test_handle("run")
+            },
+        );
+        assert!(!manager.stop_for_quit(&[]).await.unwrap());
+        assert!(stopped.try_recv().is_err());
+
+        let confirmed = ["run".into(), "already-finished".into()];
+        let quitting = manager.stop_for_quit(&confirmed);
+        tokio::pin!(quitting);
+        tokio::select! {
+            _ = &mut quitting => panic!("quit returned before final output"),
+            _ = stopped.recv() => {}
+        }
+        manager.emit_output("run", OutputStream::Stdout, b"done");
+        manager.finish("run", RunState::Canceled, Some(143), None);
+        assert!(quitting.await.unwrap());
+        let (events, _) = crate::events::channel();
+        let reopened = RunManager::new(&root, events);
+        assert_eq!(reopened.history()[0].exit_code, Some(143));
+        assert_eq!(reopened.read_history_output("run").unwrap(), "ZG9uZQ==");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn workspace_sync_clears_the_previous_project_validation_phase() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
@@ -3804,6 +3863,134 @@ mod tests {
         assert!(!root.join("run_logs/run0.log").exists());
         assert!(root.join("run_logs/new.log").is_file());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn damaged_history_survives_cleanup_new_runs_and_restart_then_merges_after_repair() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let history = root.join("history.json");
+        let recovery = root.join("history.recovery.json");
+        let logs = root.join("run_logs");
+        let manager = || RunManager::new(&root, crate::events::channel().0);
+        let finish = |manager: &RunManager, id: &str| {
+            manager.handles.lock().insert(id.into(), test_handle(id));
+            manager.emit_output(id, OutputStream::Stdout, id.as_bytes());
+            manager.finish(id, RunState::Exited, Some(0), None);
+        };
+        let first = manager();
+        finish(&first, "before");
+        let original = std::fs::read(&history).unwrap();
+        drop(first);
+        std::fs::write(&history, b"{truncated").unwrap();
+
+        let protected = manager();
+        assert!(!protected.history_recovery_notice().unwrap().session_only);
+        protected.delete_history("before").unwrap();
+        finish(&protected, "during");
+        protected.cleanup_orphan_logs();
+        assert_eq!(std::fs::read(logs.join("before.log")).unwrap(), b"before");
+        assert_eq!(std::fs::read(&history).unwrap(), b"{truncated");
+        drop(protected);
+
+        let protected = manager();
+        assert_eq!(protected.history()[0].run_id, "during");
+        let batch = protected
+            .archive_history(&["during".into()])
+            .unwrap()
+            .unwrap();
+        drop(protected);
+        std::fs::write(&history, original).unwrap();
+        let repaired = manager();
+        assert!(repaired.history_recovery_notice().is_none());
+        assert!(!recovery.exists());
+        assert_eq!(repaired.history()[0].run_id, "before");
+        repaired.restore_history(&batch.id).unwrap();
+        repaired.cleanup_orphan_logs();
+        assert_eq!(std::fs::read(logs.join("during.log")).unwrap(), b"during");
+        assert_eq!(std::fs::read(logs.join("before.log")).unwrap(), b"before");
+        assert_eq!(manager().history().len(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_history_write_keeps_evicted_output_until_a_later_commit() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let manager = RunManager::new(&root, crate::events::channel().0);
+        let oldest = format!("old{}", HISTORY_LIMIT - 1);
+        let log = root.join("run_logs").join(format!("{oldest}.log"));
+        {
+            let mut history = manager.history.lock();
+            history.extend((0..HISTORY_LIMIT).map(|i| test_handle(&format!("old{i}")).status));
+            manager.write_history(&history).unwrap();
+        }
+        std::fs::write(&log, b"recoverable").unwrap();
+        let index = root.join("history.json");
+        let backup = root.join("history-backup.json");
+        std::fs::rename(&index, &backup).unwrap();
+        std::fs::create_dir(&index).unwrap();
+        manager
+            .handles
+            .lock()
+            .insert("new".into(), test_handle("new"));
+        manager.finish("new", RunState::Exited, Some(0), None);
+        manager.cleanup_orphan_logs();
+        assert_eq!(std::fs::read(&log).unwrap(), b"recoverable");
+        std::fs::remove_dir(&index).unwrap();
+        std::fs::rename(backup, index).unwrap();
+        manager
+            .handles
+            .lock()
+            .insert("retry".into(), test_handle("retry"));
+        manager.finish("retry", RunState::Exited, Some(0), None);
+        manager.cleanup_orphan_logs();
+        assert!(!log.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unreadable_or_missing_history_with_existing_logs_preserves_output() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let log = root.join("run_logs/old.log");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(&log, b"old").unwrap();
+        let index = root.join("history.json");
+        for unreadable in [false, true] {
+            if unreadable {
+                std::fs::create_dir(&index).unwrap();
+            }
+            let manager = RunManager::new(&root, crate::events::channel().0);
+            assert!(!manager.history_recovery_notice().unwrap().session_only);
+            manager.cleanup_orphan_logs();
+            assert_eq!(std::fs::read(&log).unwrap(), b"old");
+            assert_eq!(index.is_dir(), unreadable);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_recovery_index_protects_both_indexes_and_logs() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&path).unwrap();
+        let history = path.join("history.json");
+        let recovery = path.join("history.recovery.json");
+        std::fs::write(&history, b"[]").unwrap();
+        std::fs::write(&recovery, b"unfinished").unwrap();
+        let log = path.join("run_logs/saved.log");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(&log, b"saved").unwrap();
+        let manager = RunManager::new(&path, crate::events::channel().0);
+        assert!(manager.history_recovery_notice().unwrap().session_only);
+        manager
+            .handles
+            .lock()
+            .insert("new".into(), test_handle("new"));
+        manager.finish("new", RunState::Exited, Some(0), None);
+        manager.cleanup_orphan_logs();
+        assert_eq!(manager.history()[0].run_id, "new");
+        assert_eq!(std::fs::read(&log).unwrap(), b"saved");
+        assert_eq!(std::fs::read(&history).unwrap(), b"[]");
+        assert_eq!(std::fs::read(&recovery).unwrap(), b"unfinished");
+        std::fs::remove_dir_all(path).unwrap();
     }
 
     #[test]

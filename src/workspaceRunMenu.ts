@@ -1,6 +1,7 @@
 import { api, type CommandSource, type WorkspaceCommand, type WorkspaceCommandRecord, type WorkspaceEntry, type WorkspaceRef } from "./api";
-import { useWorkspaceRunStore, workspaceSourceCurrent } from "./workspaceRunStore";
-import { commandLabel, commandsFor, inferModule } from "./workspaceRun";
+import { useWorkspaceRunStore, workspaceSourceCurrent, workspaceSyncBlocked } from "./workspaceRunStore";
+import { commandLabel, commandsFor, hasWorkspaceCopyTarget, inferModule } from "./workspaceRun";
+import { useAppStore } from "./store";
 import type { MenuEntry } from "./components/ContextMenu";
 import i18n from "./i18n";
 import { appCommandEnabled, executeAppCommand } from "./appCommands";
@@ -23,6 +24,7 @@ export async function workspaceRunMenu(workspace: WorkspaceRef, path: string, di
   const state = useWorkspaceRunStore.getState(), source: CommandSource | undefined = path ? { type: directory ? "dir" : "file", path } : undefined;
   const current = () => workspaceSourceCurrent(workspace, state.sourceRevision);
   const run = (command: WorkspaceCommand) => { if (current()) state.run(command, source, workspace); };
+  const showSyncAndRun = hasWorkspaceCopyTarget(useAppStore.getState());
   const history = () => { if (current()) useWorkspaceRunStore.setState({ history: { workspace, source } }); };
   const entries: MenuEntry[] = [];
   const module = inferModule(path, directory, state.config?.config.run_defaults.cwd ?? ".", state.info?.python_path ?? []);
@@ -33,8 +35,13 @@ export async function workspaceRunMenu(workspace: WorkspaceRef, path: string, di
   if (!directory && /\.(py|sh)$/i.test(path)) {
     const context = { area: "workspace" as const, filePath: path };
     entries.push({ label: i18n.t("run.run"), detail: shortcutLabel("runFile"), disabled: !appCommandEnabled("runFile", context),
-      onSelect: () => { if (current()) void executeAppCommand("runFile", context); } },
-    { label: t("withArgs"), detail: shortcutLabel("runWithArgs"), disabled: !appCommandEnabled("runWithArgs", context),
+      onSelect: () => { if (current()) void executeAppCommand("runFile", context); } });
+    if (showSyncAndRun) {
+      const syncContext = { ...context, syncFirst: true };
+      entries.push({ label: i18n.t("workspaceSync.andRun"), disabled: !appCommandEnabled("runFile", syncContext),
+        onSelect: () => { if (current()) void executeAppCommand("runFile", syncContext); } });
+    }
+    entries.push({ label: t("withArgs"), detail: shortcutLabel("runWithArgs"), disabled: !appCommandEnabled("runWithArgs", context),
       onSelect: () => { if (current()) void executeAppCommand("runWithArgs", context); } });
     if (/\.py$/i.test(path)) entries.push({ label: t("asModule"), onSelect: () => edit({ entry: { type: "python_module", name: module ?? "" }, args: [] }, true) });
   } else if (!path) entries.push({ label: t("runModule"), onSelect: () => edit({ entry: { type: "python_module", name: "" }, args: [] }, true) });
@@ -42,7 +49,9 @@ export async function workspaceRunMenu(workspace: WorkspaceRef, path: string, di
     const children = await api.listWorkspaceDir(workspace, path).catch(() => []);
     if (module && children.some((e) => e.name === "__main__.py" && !e.is_dir)) {
       const command: WorkspaceCommand = { entry: { type: "python_module", name: module }, args: [] };
-      entries.push({ label: t("runPackage"), onSelect: () => run(command) }, { label: t("packageArgs"), onSelect: () => edit({ ...command, args: seedArgs(command) }, true) });
+      entries.push({ label: t("runPackage"), onSelect: () => run(command) });
+      if (showSyncAndRun) entries.push({ label: i18n.t("workspaceSync.andRun"), disabled: workspaceSyncBlocked(useAppStore.getState()), onSelect: () => { if (current()) state.syncAndRun(command, source, workspace); } });
+      entries.push({ label: t("packageArgs"), onSelect: () => edit({ ...command, args: seedArgs(command) }, true) });
     }
   }
   if (!path || directory || /\.(py|sh)$/i.test(path)) entries.push({ label: t("history"), children: [
