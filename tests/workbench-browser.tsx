@@ -194,8 +194,8 @@ if (params.has("commands")) {
   };
 }
 if (transfer) {
-  await useTransferStore.getState().browse("local", { type: "local", dir: "C:\\projects\\remote-runner-demo" });
-  await useTransferStore.getState().browse("device", workspace.type === "device" ? workspace : { type: "device", device_id: base.id, path: base.workspace_root });
+  await useTransferStore.getState().browse("left", { type: "local", dir: "C:\\projects\\remote-runner-demo" });
+  await useTransferStore.getState().browse("right", workspace.type === "device" ? workspace : { type: "device", device_id: base.id, path: base.workspace_root });
 }
 useAppStore.setState({ layout: { ...DEFAULT_LAYOUT, panelVisible: { ...DEFAULT_LAYOUT.panelVisible, editor: !empty, transfer, deviceWorkspace: params.has("deviceWorkspace") }, panelCollapsed: { ...DEFAULT_LAYOUT.panelCollapsed } } });
 const width = Number(params.get("width"));

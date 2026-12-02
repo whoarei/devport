@@ -202,12 +202,15 @@ test("device editor tabs are protected from transfer overwrite and cannot run ag
   await useAppStore.getState().openDeviceFile(remote, "main.py");
   assert.equal(appCommandEnabled("runFile", { area: "editor", filePath: "main.py" }), false);
   const attributes = { kind: "file", size: 4, modified: "", mode: null, identity: "" };
-  useTransferStore.setState({ local: { ...useTransferStore.getState().local, endpoint: local, directory: { endpoint: local, entries: [{ name: "main.py", ...attributes }], overwrite: true }, selected: ["main.py"], loading: false },
-    device: { ...useTransferStore.getState().device, endpoint: remote, directory: { endpoint: remote, entries: [], overwrite: true }, loading: false } });
+  t.mock.method(transferApi, "list", async (endpoint) => ({ endpoint, overwrite: true,
+    entries: endpoint.type === "local" ? [{ name: "main.py", ...attributes }] : [],
+  }));
+  await useTransferStore.getState().browse("left", local, ["main.py"]);
+  await useTransferStore.getState().browse("right", remote);
   // Only the device file is clean; the unrelated local draft is not selected for download.
   useAppStore.setState({ openTabs: useAppStore.getState().openTabs.map((tab) => ({ ...tab, savedContent: tab.fileContent })) });
   const plan = t.mock.method(transferApi, "plan", async () => ({} as TransferPlan));
-  await useTransferStore.getState().prepare("local", false);
+  await useTransferStore.getState().prepare("left", false);
   assert.deepEqual(plan.mock.calls[0].arguments[0].protected_paths, ["main.py"]);
 });
 

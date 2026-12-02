@@ -104,8 +104,7 @@ export function DeviceWorkspacePanel({ visible, collapsed, onToggleCollapse }: P
     const context = deviceWorkspaceFileContext(browser, dir);
     const blocked = deviceWorkspaceFileBlocker(browser, context);
     if (blocked || !context) { browser.setState({ error: blocked }); return; }
-    setFileRequest({ context, request: { type, name, directory,
-      context: { endpoint: endpoint(dir), generation: context.generation, revision: device?.revision ?? null } } });
+    setFileRequest({ context, request: { type, name, directory, endpoint: endpoint(dir) } });
   };
   const createEntries = (dir: string): MenuEntry[] => {
     const disabled = unavailable || transferBusy || !root || !!deviceFileOperationBlocker(root) || !!deviceWorkspaceNode(tree, dir)?.loading;

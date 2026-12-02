@@ -162,11 +162,12 @@ test("temporary workspace, drafts, terminal and transfer selection stay out of r
     workspaces: [{ workspace, files: [], active_file: null, expanded: [], tree_scroll: 0 }],
     device_files: [{ name: "remote.py", language: "python" as const, source: { workspace, path: "remote.py" } }], active_device_file: "remote.py",
     terminals: [{ id: "temp", device_id: device.id }, { id: "saved", device_id: "saved", workspace: { workspace: localWorkspace("/work"), subdir: "" } }],
-    active_terminal: "temp", transfer: { device_id: device.id, hidden: true, exclude: true } };
+    active_terminal: "temp", transfer: { device_id: device.id, left_device_id: device.id, hidden: true, exclude: true } };
   const snapshot = persistentEnvironment(environment, [device]);
   assert.equal(snapshot.current, null); assert.deepEqual(snapshot.workspaces, []); assert.deepEqual(snapshot.device_files, []);
   assert.deepEqual(snapshot.terminals.map((tab) => tab.id), ["saved"]); assert.equal(snapshot.active_terminal, null);
   assert.equal(snapshot.transfer.device_id, null);
+  assert.equal(snapshot.transfer.left_device_id, undefined);
   assert.equal(persistentEnvironment(environment, [{ ...device, temporary: false }]).current, workspace);
   assert.equal(environment.terminals.length, 2);
 });

@@ -82,12 +82,14 @@ fn attributes(meta: &fs::Metadata) -> p::FileAttributes {
 }
 impl Sftp {
     fn path(&self, path: &str) -> Result<PathBuf, StatusCode> {
-        if !path.starts_with("/data") || path.contains("..") {
+        if path.contains("..") {
             return Err(StatusCode::PermissionDenied);
         }
-        Ok(self
-            .root
-            .join(path.trim_start_matches("/data").trim_start_matches('/')))
+        let relative = path
+            .strip_prefix("/data/")
+            .or_else(|| (path == "/data").then_some(""))
+            .ok_or(StatusCode::PermissionDenied)?;
+        Ok(self.root.join(relative.trim_start_matches('/')))
     }
 }
 impl russh_sftp::server::Handler for Sftp {
@@ -1462,6 +1464,14 @@ impl Fixture {
             protected_paths: vec![],
         }
     }
+
+    fn add_peer(&self, peer: &Self, id: &str) {
+        let mut device = DeviceStore::new(&peer.config).get("test").unwrap();
+        device.id = id.into();
+        device.name = format!("Loopback {id}");
+        device.is_default = false;
+        DeviceStore::new(&self.config).save(device).unwrap();
+    }
 }
 async fn finish(manager: &TransferManager, id: &str) -> Task {
     tokio::time::timeout(Duration::from_secs(30), async {
@@ -1480,6 +1490,198 @@ async fn transfer(manager: &TransferManager, request: Request, policy: ConflictP
     let plan = manager.plan(request).await.unwrap();
     let id = manager.start(&plan.id, policy, false).unwrap();
     finish(manager, &id).await
+}
+
+#[tokio::test]
+async fn copies_between_ssh_devices_and_rejects_overlapping_ssh_aliases() {
+    let source = Fixture::new(Behavior::default()).await;
+    let target = Fixture::new(Behavior::default()).await;
+    source.add_peer(&target, "target");
+    source.add_peer(&source, "alias");
+    let manager = TransferManager::new(&source.config);
+    let data = (0..100_000)
+        .map(|byte| (byte % 256) as u8)
+        .collect::<Vec<_>>();
+    fs::create_dir_all(source.remote.join("目录/empty")).unwrap();
+    fs::write(source.remote.join("目录/data.bin"), &data).unwrap();
+    fs::create_dir(target.remote.join("目录")).unwrap();
+    fs::write(target.remote.join("目录/data.bin"), b"existing").unwrap();
+    let request = Request {
+        target: WorkspaceRef::device("target", "/data"),
+        ..source.request(true, &["目录"])
+    };
+    let task = transfer(&manager, request.clone(), ConflictPolicy::KeepBoth).await;
+    assert_eq!(task.state, "completed", "{:?}", task.error);
+    assert_eq!(task.transferred_bytes, data.len() as u64);
+    assert_eq!(
+        fs::read(target.remote.join("目录/data.bin")).unwrap(),
+        b"existing"
+    );
+    assert_eq!(
+        fs::read(target.remote.join("目录/data (1).bin")).unwrap(),
+        data
+    );
+    assert!(target.remote.join("目录/empty").is_dir());
+    assert_eq!(source.local.read_dir().unwrap().count(), 0);
+    assert_eq!(target.local.read_dir().unwrap().count(), 0);
+
+    let err = manager
+        .plan(Request {
+            target: WorkspaceRef::device("alias", "/data/目录"),
+            ..request
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "path");
+    assert!(err.message.contains("overlap"));
+}
+
+#[tokio::test]
+async fn opposite_device_transfers_share_both_slots_and_recover_after_cancellation() {
+    let source = Fixture::new(Behavior::default()).await;
+    let target = Fixture::new(Behavior {
+        slow: true,
+        ..Default::default()
+    })
+    .await;
+    source.add_peer(&target, "target");
+    let manager = TransferManager::new(&source.config);
+    let data = vec![7; 1024 * 1024];
+    fs::write(source.remote.join("out.bin"), &data).unwrap();
+    fs::write(target.remote.join("back.bin"), b"reply").unwrap();
+    let plan = manager
+        .plan(Request {
+            target: WorkspaceRef::device("target", "/data"),
+            ..source.request(true, &["out.bin"])
+        })
+        .await
+        .unwrap();
+    let reverse_plan = manager
+        .plan(Request {
+            source: plan.request.target.clone(),
+            target: plan.request.source.clone(),
+            ..source.request(true, &["back.bin"])
+        })
+        .await
+        .unwrap();
+    let id = manager
+        .start(&plan.id, ConflictPolicy::KeepBoth, false)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while manager.task(&id).unwrap().transferred_bytes == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let reverse = manager
+        .start(&reverse_plan.id, ConflictPolicy::KeepBoth, false)
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(manager.task(&reverse).unwrap().state, "queued");
+    manager.cancel(&id).unwrap();
+    let canceled = finish(&manager, &id).await;
+    assert_eq!(canceled.state, "canceled");
+    assert!(canceled.residuals.is_empty());
+    assert_eq!(finish(&manager, &reverse).await.state, "completed");
+    assert_eq!(fs::read(source.remote.join("back.bin")).unwrap(), b"reply");
+
+    let retry = manager.retry(&id).await.unwrap();
+    assert_eq!(retry.request.source, plan.request.source);
+    assert_eq!(retry.request.target, plan.request.target);
+    let resumed = manager
+        .start(&retry.id, ConflictPolicy::KeepBoth, false)
+        .unwrap();
+    assert_eq!(finish(&manager, &resumed).await.state, "completed");
+    assert_eq!(fs::read(target.remote.join("out.bin")).unwrap(), data);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "opt in with REMOTE_RUNNER_TEST_WSL and REMOTE_RUNNER_TEST_WSL_PEER"]
+async fn binary_copy_connects_ssh_and_two_wsl_distributions() {
+    use devport::device::{TransportKind, WslConfig};
+    use std::{os::windows::process::CommandExt, path::Path, process::Command};
+
+    fn wsl_path(distribution: &str, path: &Path) -> String {
+        let mapped = Command::new("wsl.exe")
+            .creation_flags(0x08000000) // CREATE_NO_WINDOW
+            .args(["--distribution", distribution, "--exec", "wslpath", "-a"])
+            .arg(path.to_str().unwrap().replace('\\', "/"))
+            .output()
+            .unwrap();
+        assert!(mapped.status.success(), "{:?}", mapped.stderr);
+        String::from_utf8(mapped.stdout).unwrap().trim().to_owned()
+    }
+
+    let first = std::env::var("REMOTE_RUNNER_TEST_WSL").expect("choose a test distribution");
+    let second =
+        std::env::var("REMOTE_RUNNER_TEST_WSL_PEER").expect("choose a second test distribution");
+    assert_ne!(first, second);
+    let fixture = Fixture::new(Behavior::default()).await;
+    let paths = [
+        fixture.root.join("wsl-source"),
+        fixture.root.join("wsl-target"),
+    ];
+    let mut endpoints = Vec::new();
+    for (id, distribution, path) in [("first", &first, &paths[0]), ("second", &second, &paths[1])] {
+        fs::create_dir(path).unwrap();
+        let path = wsl_path(distribution, path);
+        let mut device = DeviceStore::new(&fixture.config).get("test").unwrap();
+        device.id = id.into();
+        device.name = id.into();
+        device.is_default = false;
+        device.transport = TransportKind::Wsl;
+        device.wsl = Some(WslConfig {
+            distribution: distribution.clone(),
+            user: String::new(),
+        });
+        device.workspace_root = path.clone();
+        DeviceStore::new(&fixture.config).save(device).unwrap();
+        endpoints.push(WorkspaceRef::device(id, path));
+    }
+    let manager = TransferManager::new(&fixture.config);
+    let data = (0..70_000)
+        .map(|byte| (byte % 256) as u8)
+        .collect::<Vec<_>>();
+    fs::write(fixture.remote.join("data.bin"), &data).unwrap();
+    fs::create_dir(fixture.remote.join("returned")).unwrap();
+    let chain = [
+        WorkspaceRef::device("test", "/data"),
+        endpoints[0].clone(),
+        endpoints[1].clone(),
+        WorkspaceRef::device("test", "/data/returned"),
+    ];
+    for pair in chain.windows(2) {
+        let task = transfer(
+            &manager,
+            Request {
+                source: pair[0].clone(),
+                target: pair[1].clone(),
+                ..fixture.request(true, &["data.bin"])
+            },
+            ConflictPolicy::KeepBoth,
+        )
+        .await;
+        assert_eq!(task.state, "completed", "{:?}", task.error);
+    }
+    for location in paths
+        .iter()
+        .cloned()
+        .chain([fixture.remote.join("returned")])
+    {
+        assert_eq!(fs::read(location.join("data.bin")).unwrap(), data);
+    }
+    let err = manager
+        .plan(Request {
+            source: endpoints[0].clone(),
+            target: WorkspaceRef::device("second", wsl_path(&second, &paths[0])),
+            ..fixture.request(true, &["data.bin"])
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "path");
+    assert!(err.message.contains("overlap"));
 }
 
 #[tokio::test]

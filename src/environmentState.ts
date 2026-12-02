@@ -13,7 +13,13 @@ export interface TerminalDescriptor {
   id: string; device_id: string; workspace?: { workspace: WorkspaceRef; subdir: string };
 }
 export interface WindowGeometry { x: number; y: number; width: number; height: number; maximized: boolean }
-export interface TransferOptions { device_id: string | null; hidden: boolean; exclude: boolean }
+export interface TransferOptions {
+  device_id: string | null; // Right pane device in existing snapshots.
+  left_device_id?: string;
+  right_local?: boolean;
+  hidden: boolean;
+  exclude: boolean;
+}
 export interface WorkEnvironment {
   version: 1; current: WorkspaceRef | null; workspaces: WorkspaceSession[];
   terminals: TerminalDescriptor[]; active_terminal: string | null;
@@ -30,10 +36,12 @@ export function persistentEnvironment(environment: WorkEnvironment, devices: Dev
   const keep = (workspace: WorkspaceRef | null) => workspace?.type !== "device" || !temporary.has(workspace.device_id);
   const terminals = environment.terminals.filter((tab) => !temporary.has(tab.device_id) && (!tab.workspace || keep(tab.workspace.workspace)));
   const files = environment.device_files?.filter((file) => !file.source || keep(file.source.workspace));
+  const { left_device_id, ...transfer } = environment.transfer;
   return { ...environment, current: keep(environment.current) ? environment.current : null,
     workspaces: environment.workspaces.filter((view) => keep(view.workspace)),
     terminals, active_terminal: terminals.some((tab) => tab.id === environment.active_terminal) ? environment.active_terminal : null,
-    transfer: { ...environment.transfer, device_id: temporary.has(environment.transfer.device_id ?? "") ? null : environment.transfer.device_id },
+    transfer: { ...transfer, device_id: temporary.has(transfer.device_id ?? "") ? null : transfer.device_id,
+      ...(left_device_id && !temporary.has(left_device_id) ? { left_device_id } : {}) },
     ...(files ? { device_files: files, active_device_file: files.some((file) => file.name === environment.active_device_file) ? environment.active_device_file : null } : {}) };
 }
 

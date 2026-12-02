@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { WorkspaceRef } from "../api";
 import { useAppStore, workspaceLabel } from "../store";
 import { appendEndpoint } from "../transferApi";
-import { deviceFileContextCurrent, mutateDeviceFile, validDeviceFilename, type DeviceFileContext, type DeviceFileAction } from "../transferFileActions";
-import { useTransferStore } from "../transferStore";
+import { validDeviceFilename, type DeviceFileAction } from "../transferFileActions";
 
 export interface TransferFileRequest {
-  context: DeviceFileContext;
+  endpoint: WorkspaceRef;
   type: "create-file" | "create-dir" | "rename" | "delete";
   name?: string;
   directory?: boolean;
@@ -18,7 +18,7 @@ export interface FileDialogController {
   error: () => string | null;
 }
 
-export function TransferFileDialog({ request, onClose, controller }: { request: TransferFileRequest; onClose: () => void; controller?: FileDialogController }) {
+export function TransferFileDialog({ request, onClose, controller }: { request: TransferFileRequest; onClose: () => void; controller: FileDialogController }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -28,14 +28,14 @@ export function TransferFileDialog({ request, onClose, controller }: { request: 
   const devices = useAppStore((s) => s.devices);
   const deleting = request.type === "delete";
   const title = t(request.type === "create-file" ? "workspace.newFile" : request.type === "create-dir" ? "workspace.newDir" : deleting ? "workspace.delete" : "workspace.rename");
-  const endpoint = request.name ? appendEndpoint(request.context.endpoint, request.name) : request.context.endpoint;
+  const endpoint = request.name ? appendEndpoint(request.endpoint, request.name) : request.endpoint;
   useEffect(() => {
     if (dialog.current && !dialog.current.open) dialog.current.showModal();
     if (input.current) { input.current.focus(); input.current.select(); }
   }, []);
   const submit = async () => {
     if (busy) return;
-    if (!(controller ? controller.current() : deviceFileContextCurrent(request.context))) { setError(t("transfer.directoryChanged")); return; }
+    if (!controller.current()) { setError(t("transfer.directoryChanged")); return; }
     const filename = name.trim();
     if (!deleting && !validDeviceFilename(filename)) { setError(t("transfer.invalidFilename")); return; }
     if (request.type === "rename" && filename === request.name) { onClose(); return; }
@@ -44,10 +44,10 @@ export function TransferFileDialog({ request, onClose, controller }: { request: 
       ? { type: "delete", name: request.name! }
       : request.type === "rename" ? { type: "rename", name: request.name!, newName: filename }
       : { type: "create", name: filename, kind: request.type === "create-dir" ? "dir" : "file" };
-    const success = await (controller ? controller.mutate(action) : mutateDeviceFile(request.context, action));
+    const success = await controller.mutate(action);
     setBusy(false);
     if (success || deleting) onClose();
-    else setError(controller ? controller.error() : useTransferStore.getState().error);
+    else setError(controller.error());
   };
   return <dialog ref={dialog} className="transfer-plan-dialog transfer-file-dialog" aria-labelledby="transfer-file-title" onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
     <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>

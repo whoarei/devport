@@ -12,9 +12,7 @@
 .transfer-browsers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
 .transfer-browser { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-panel); min-width: 0; overflow: hidden; background: var(--surface-base); }
 .transfer-browser-heading { min-height: 42px; padding: 7px 10px; display: flex; align-items: center; gap: 10px; justify-content: space-between; background: var(--surface-panel); border-bottom: 1px solid var(--border); }
-.transfer-browser-title { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; color: var(--text-secondary, #a4afc3); }
-.transfer-browser-title strong { font-size: 13px; font-weight: 500; color: var(--text-primary, #d4d9e3); }
-.transfer-browser-heading select { min-width: 0; max-width: 75%; height: 28px; padding: 3px 6px; font-family: inherit; font-size: 12px; background: var(--surface-panel, #1b1d23); border-color: var(--border, #343844); }
+.transfer-browser-heading select { flex: 1; min-width: 0; height: 28px; padding: 3px 6px; font-family: inherit; font-size: 12px; background: var(--surface-panel, #1b1d23); border-color: var(--border, #343844); }
 .transfer-path { display: flex; align-items: center; gap: 4px; padding: 8px; }
 .transfer-file-actions { display: flex; flex-wrap: wrap; align-items: center; min-height: 36px; gap: 5px; padding: 0 8px 7px; }
 .transfer-file-actions button { padding: 3px 7px; font-size: 11px; background: transparent; border-color: transparent; color: var(--text-secondary); }

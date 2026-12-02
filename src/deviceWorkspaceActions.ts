@@ -1,7 +1,7 @@
 import { workspaceRefEquals, type WorkspaceRef } from "./api";
 import { deviceWorkspaceKey, deviceWorkspaceNode, type DeviceWorkspaceStore } from "./deviceWorkspaceStore";
 import { useAppStore } from "./store";
-import { appendEndpoint, type TransferEntry } from "./transferApi";
+import { appendEndpoint, TRANSFER_SIDES, type TransferEntry } from "./transferApi";
 import { deviceFileOperationBlocker, performDeviceFileAction, type DeviceFileAction } from "./transferFileActions";
 import { useTransferStore } from "./transferStore";
 import i18n from "./i18n";
@@ -52,10 +52,11 @@ export async function mutateDeviceWorkspaceFile(browser: DeviceWorkspaceStore, c
       browser.setState({ mutating: false });
       if (result.started && (result.success || action.type === "delete")) await browser.getState().refreshBranch(context.dir);
     }
-    const transfer = useTransferStore.getState().device;
-    const endpoint = deviceWorkspaceEndpoint(context.root, context.dir);
-    if (result.started && (result.success || action.type === "delete") && !transfer.loading && workspaceRefEquals(transfer.directory?.endpoint, endpoint)) {
-      await useTransferStore.getState().browse("device", endpoint);
+    if (result.started && (result.success || action.type === "delete")) {
+      const transfer = useTransferStore.getState();
+      const endpoint = deviceWorkspaceEndpoint(context.root, context.dir);
+      await Promise.all(TRANSFER_SIDES.filter((side) => !transfer[side].loading && workspaceRefEquals(transfer[side].directory?.endpoint, endpoint))
+        .map((side) => transfer.browse(side, endpoint)));
     }
   }
 }

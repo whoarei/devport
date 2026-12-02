@@ -124,6 +124,10 @@ struct TerminalWorkspace {
 #[serde(deny_unknown_fields)]
 struct Transfer {
     device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    left_device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    right_local: Option<bool>,
     hidden: bool,
     exclude: bool,
 }
@@ -305,11 +309,10 @@ impl Environment {
         {
             return Err(invalid("active terminal missing from tabs"));
         }
-        if self
-            .transfer
-            .device_id
-            .as_ref()
-            .is_some_and(|id| id.is_empty() || id.len() > 256)
+        if [&self.transfer.device_id, &self.transfer.left_device_id]
+            .into_iter()
+            .flatten()
+            .any(|id| id.is_empty() || id.len() > 256)
         {
             return Err(invalid("invalid transfer device"));
         }
@@ -485,10 +488,15 @@ mod tests {
         );
         state.current = None;
         state.workspaces[0].files[0].draft = None;
+        state.transfer.left_device_id = Some("device-1".into());
+        state.transfer.device_id = None;
+        state.transfer.right_local = Some(true);
         write(&root, &state).unwrap();
         let loaded = read(&root).unwrap().unwrap();
         assert!(loaded.current.is_none());
         assert!(loaded.workspaces[0].files[0].draft.is_none());
+        assert_eq!(loaded.transfer.left_device_id.as_deref(), Some("device-1"));
+        assert_eq!(loaded.transfer.right_local, Some(true));
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
         std::fs::remove_dir_all(root).unwrap();
     }

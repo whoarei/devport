@@ -223,7 +223,13 @@ export function MenuBar({ uiZoom, onUiZoom, onAbout, onCheckUpdate }: {
           if (state.layout.panelVisible.transfer) state.setLayout(panelVisibilityPatch(state.layout, "transfer", false));
           else useTransferStore.getState().seed();
         } },
-        { label: t("transfer.browseDevice"), disabled: fileDevices.length === 0, children: fileDevices.map((device) => ({ label: deviceLabel(device), onSelect: () => { revealTransferPanel(); void useTransferStore.getState().openDevice(device.id); useTransferStore.getState().restore(); } })) },
+        { label: t("transfer.browseDevice"), disabled: fileDevices.length === 0, children: fileDevices.map((device) => ({ label: deviceLabel(device), onSelect: () => {
+          const transfer = useTransferStore.getState();
+          const side = transfer.options.left_device_id === device.id ? "left" : "right";
+          void transfer.chooseLocation(side, { type: "device", device_id: device.id });
+          revealTransferPanel();
+          transfer.restore();
+        } })) },
         { type: "separator" },
         { label: t("usb.title"), disabled: !isTauri() || !/Win/i.test(navigator.platform), onSelect: () => {
           const selected = devices.find((d) => d.id === useAppStore.getState().selectedDeviceId);

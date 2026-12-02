@@ -1,6 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { WorkspaceRef } from "./api";
 
+export const TRANSFER_SIDES = ["left", "right"] as const;
+export type TransferSide = typeof TRANSFER_SIDES[number];
+export const otherTransferSide = (side: TransferSide): TransferSide => side === "left" ? "right" : "left";
+
 export interface TransferAttributes { kind: string; size: number; modified: string; mode: number | null; identity: string }
 export interface TransferEntry extends TransferAttributes { name: string }
 export interface TransferDirectory { endpoint: WorkspaceRef; entries: TransferEntry[]; overwrite: boolean }
@@ -46,6 +50,11 @@ export function transferActive(state: string): boolean {
 
 export function endpointPath(endpoint: WorkspaceRef): string { return endpoint.type === "local" ? endpoint.dir : endpoint.path; }
 
+export function sameTransferHost(a: WorkspaceRef, b: WorkspaceRef): boolean {
+  if (a.type === "local") return b.type === "local";
+  return b.type === "device" && a.device_id === b.device_id;
+}
+
 export function sameTransferFilename(a: string, b: string, target: WorkspaceRef): boolean {
   const windows = target.type === "local" && (/^[a-z]:/i.test(target.dir) || /^\\\\/.test(target.dir));
   return windows ? a.toLowerCase() === b.toLowerCase() : a === b;
@@ -59,8 +68,7 @@ export function appendEndpoint(endpoint: WorkspaceRef, name: string): WorkspaceR
 
 /** Map a workspace-relative file into a transfer root, only on the same host. */
 export function workspaceTransferPath(workspace: WorkspaceRef, name: string, endpoint: WorkspaceRef): string | null {
-  if (workspace.type !== endpoint.type) return null;
-  if (workspace.type === "device" && (endpoint.type !== "device" || workspace.device_id !== endpoint.device_id)) return null;
+  if (!sameTransferHost(workspace, endpoint)) return null;
   const normalize = (path: string) => path.replace(/\\/g, "/").replace(/\/$/, "");
   const full = `${normalize(endpointPath(workspace))}/${name}`;
   const root = `${normalize(endpointPath(endpoint))}/`;

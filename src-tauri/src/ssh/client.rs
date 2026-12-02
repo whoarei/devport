@@ -387,6 +387,7 @@ impl Drop for ProbeSocket {
 #[derive(Clone)]
 pub struct SshConnection {
     pub handle: Arc<Handle<ClientHandler>>,
+    pub(crate) peer_addr: std::net::SocketAddr,
 }
 
 pub(crate) async fn probe_device(
@@ -479,17 +480,19 @@ impl SshConnection {
             confirmation,
         };
 
-        let mut handle = tokio::time::timeout(Duration::from_secs(10), async {
-            if let Some(cleanup) = probe_socket {
-                let socket = tokio::net::TcpStream::connect(device.addr())
-                    .await?
-                    .into_std()?;
+        let (mut handle, peer_addr) = tokio::time::timeout(Duration::from_secs(10), async {
+            let socket = tokio::net::TcpStream::connect(device.addr()).await?;
+            let peer = socket.peer_addr()?;
+            let peer_addr = std::net::SocketAddr::new(peer.ip().to_canonical(), peer.port());
+            let socket = if let Some(cleanup) = probe_socket {
+                let socket = socket.into_std()?;
                 *cleanup = Some(ProbeSocket(socket.try_clone()?));
-                let socket = tokio::net::TcpStream::from_std(socket)?;
-                client::connect_stream(config, socket, handler).await
+                tokio::net::TcpStream::from_std(socket)?
             } else {
-                client::connect(config, device.addr(), handler).await
-            }
+                socket
+            };
+            let handle = client::connect_stream(config, socket, handler).await?;
+            Ok::<_, RunnerError>((handle, peer_addr))
         })
         .await
         .map_err(|_| RunnerError::Ssh(format!("connect to {} timed out", device.addr())))??;
@@ -502,6 +505,7 @@ impl SshConnection {
         .map_err(|_| RunnerError::Ssh("authentication timed out".into()))??;
         Ok(Self {
             handle: Arc::new(handle),
+            peer_addr,
         })
     }
 

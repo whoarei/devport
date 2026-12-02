@@ -1,10 +1,10 @@
 import { create } from "zustand";
 import { isTauri } from "@tauri-apps/api/core";
-import { api, errorMessage, workspaceRefEquals, type WorkspaceRef } from "./api";
+import { api, errorMessage, isRemoteWorkspaceHost, workspaceRefEquals, type WorkspaceRef } from "./api";
 import { dirtyTab, withTab } from "./editorDocument";
 import { useAppStore } from "./store";
 import { loadTransferDirectories, rememberTransferDirectory, rememberedDeviceDirectory, type TransferDirectories } from "./transferDirectories";
-import { appendEndpoint, sameTransferFilename, transferActive, transferApi, workspaceTransferPath, type TransferDirectory, type TransferSummary, type TransferPlan } from "./transferApi";
+import { appendEndpoint, otherTransferSide, sameTransferFilename, sameTransferHost, transferActive, transferApi, TRANSFER_SIDES, workspaceTransferPath, type TransferDirectory, type TransferSummary, type TransferPlan, type TransferSide } from "./transferApi";
 import type { TransferOptions } from "./environmentState";
 import { workspaceSourceRevision } from "./workspaceRun";
 import i18n from "./i18n";
@@ -13,11 +13,11 @@ import { INLINE_TRANSFER_NOTICE_MS, loadHiddenTransfers, rememberHiddenTransfers
 import { deviceWorkspaceKey, deviceWorkspaceTarget } from "./deviceWorkspaceStore";
 
 interface BrowserState { endpoint: WorkspaceRef | null; directory: TransferDirectory | null; selected: string[]; loading: boolean; error: string | null; generation: number; sourceRevision: string | null }
-type Side = "local" | "device";
+type TransferLocation = { type: "local" } | { type: "device"; device_id: string };
 const emptyBrowser = (): BrowserState => ({ endpoint: null, directory: null, selected: [], loading: false, error: null, generation: 0, sourceRevision: null });
 interface State {
   options: TransferOptions;
-  local: BrowserState; device: BrowserState; tasks: TransferSummary[]; error: string | null;
+  left: BrowserState; right: BrowserState; tasks: TransferSummary[]; error: string | null;
   plan: TransferPlan | null; planning: boolean;
   deviceMutating: boolean;
   registeredIds: string[];
@@ -33,13 +33,13 @@ interface State {
   inlineDetailsId: string | null;
   inlineActionError: { id: string; message: string } | null;
   directories: TransferDirectories;
-  openDevice: (id: string) => Promise<void>;
-  resetDeviceRoot: (id: string) => Promise<void>;
+  chooseLocation: (side: TransferSide, location: TransferLocation | null) => Promise<void>;
+  resetDeviceRoot: (side: TransferSide, id: string) => Promise<void>;
   restore: () => void;
   register: (id: string) => void;
-  browse: (side: Side, endpoint: WorkspaceRef, selection?: string[]) => Promise<void>;
-  select: (side: Side, paths: string[]) => void;
-  prepare: (side: Side, excludeProjectFiles: boolean, paths?: string[]) => Promise<void>;
+  browse: (side: TransferSide, endpoint: WorkspaceRef, selection?: string[]) => Promise<void>;
+  select: (side: TransferSide, paths: string[]) => void;
+  prepare: (side: TransferSide, excludeProjectFiles: boolean, paths?: string[]) => Promise<void>;
   retry: (id: string, owner?: "panel" | "workspace") => Promise<void>;
   requestWorkspaceTransfer: (workspace: WorkspaceRef, path: string, directory: boolean) => Promise<void>;
   clearInlineTransfer: (id: string) => void;
@@ -48,9 +48,17 @@ interface State {
   seed: (workspace?: WorkspaceRef, path?: string) => void;
 }
 
+function optionsForLocation(options: TransferOptions, side: TransferSide, location: TransferLocation | null): TransferOptions {
+  const id = location?.type === "device" ? location.device_id : undefined;
+  if (side === "left") return options.left_device_id === id ? options : { ...options, left_device_id: id };
+  const rightLocal = location?.type === "local" ? true : undefined;
+  return options.device_id === (id ?? null) && options.right_local === rightLocal
+    ? options : { ...options, device_id: id ?? null, right_local: rightLocal };
+}
+
 export const useTransferStore = create<State>((set, get) => ({
   options: { device_id: null, hidden: false, exclude: false },
-  local: emptyBrowser(), device: emptyBrowser(), tasks: [], error: null, plan: null, planning: false, deviceMutating: false, registeredIds: [], completionNotices: {},
+  left: emptyBrowser(), right: emptyBrowser(), tasks: [], error: null, plan: null, planning: false, deviceMutating: false, registeredIds: [], completionNotices: {},
   planOwner: "panel", workspaceTransfer: null, inlinePlanOrigin: null, inlinePlanCurrent: null, inlineError: null, inlineNotice: null, inlineOrigins: {}, inlineHiddenIds: loadHiddenTransfers(), inlineDetailsId: null, inlineActionError: null,
   directories: loadTransferDirectories(),
   register: (id) => set((s) => ({ registeredIds: [...s.registeredIds.filter((old) => old !== id), id].slice(-100),
@@ -58,45 +66,59 @@ export const useTransferStore = create<State>((set, get) => ({
   browse: async (side, endpoint, selection = []) => {
     const generation = get()[side].generation + 1;
     const sourceRevision = workspaceSourceRevision(endpoint, useAppStore.getState().devices);
-    set({ [side]: { ...get()[side], endpoint, directory: null, selected: [], loading: true, error: null, generation } });
+    set((s) => ({ options: optionsForLocation(s.options, side, endpoint),
+      [side]: { ...emptyBrowser(), endpoint, loading: true, generation, sourceRevision } }));
     try {
       const directory = await transferApi.list(endpoint);
       if (get()[side].generation !== generation) return;
       if (workspaceSourceRevision(endpoint, useAppStore.getState().devices) !== sourceRevision) throw new Error(i18n.t("transfer.directoryChanged"));
       const directories = rememberTransferDirectory(get().directories, directory.endpoint);
       set({ directories, [side]: { endpoint: directory.endpoint, directory, selected: selection.filter((name) => directory.entries.some((entry) => entry.name === name)), loading: false, error: null, generation, sourceRevision } });
-      if (side === "device" && directory.endpoint.type === "device") set({ options: { ...get().options, device_id: directory.endpoint.device_id } });
     } catch (error) {
       if (get()[side].generation === generation) set({ [side]: { ...get()[side], loading: false, error: errorMessage(error) } });
     }
   },
-  openDevice: async (id) => {
-    set({ options: { ...get().options, device_id: id || null } });
-    const device = useAppStore.getState().devices.find((d) => d.id === id && ["ssh", "wsl"].includes(d.transport));
-    if (device) await get().browse("device", { type: "device", device_id: id, path: rememberedDeviceDirectory(get().directories, id) ?? device.workspace_root });
-    else set({ device: { ...emptyBrowser(), generation: get().device.generation + 1 } });
+  chooseLocation: async (side, location) => {
+    if (get().deviceMutating) return;
+    const { workspace, devices } = useAppStore.getState();
+    if (location?.type === "local") {
+      const dir = get().directories.local ?? (workspace?.type === "local" ? workspace.dir : null);
+      if (dir) return get().browse(side, { type: "local", dir });
+    } else if (location?.type === "device") {
+      const id = location.device_id;
+      const device = devices.find((d) => d.id === id && isRemoteWorkspaceHost(d));
+      if (device) return get().browse(side, { type: "device", device_id: device.id,
+        path: rememberedDeviceDirectory(get().directories, device.id) ?? device.workspace_root });
+      location = null;
+    }
+    set((s) => ({ options: optionsForLocation(s.options, side, location),
+      [side]: { ...emptyBrowser(), generation: s[side].generation + 1 } }));
   },
-  resetDeviceRoot: async (id) => {
-    if (get().deviceMutating || get().device.loading) return;
-    const device = useAppStore.getState().devices.find((d) => d.id === id && ["ssh", "wsl"].includes(d.transport));
-    if (device?.workspace_root.trim()) await get().browse("device", { type: "device", device_id: id, path: device.workspace_root });
+  resetDeviceRoot: async (side, id) => {
+    if (get().deviceMutating || get()[side].loading) return;
+    const device = useAppStore.getState().devices.find((d) => d.id === id && isRemoteWorkspaceHost(d));
+    if (device?.workspace_root.trim()) await get().browse(side, { type: "device", device_id: id, path: device.workspace_root });
   },
   restore: () => {
-    const state = useAppStore.getState();
-    const workspace = state.workspace;
-    if (!get().local.endpoint && get().local.generation === 0) {
-      const dir = get().directories.local ?? (workspace?.type === "local" ? workspace.dir : null);
-      if (dir) void get().browse("local", { type: "local", dir });
-    }
-    if (!get().device.endpoint && get().device.generation === 0) {
-      const hosts = state.devices.filter((d) => ["ssh", "wsl"].includes(d.transport));
-      const device = hosts.find((d) => d.id === get().options.device_id)
-        ?? hosts.find((d) => workspace?.type === "device" && d.id === workspace.device_id)
-        ?? hosts.find((d) => d.id === state.selectedDeviceId) ?? hosts[0];
+    const { workspace, devices, selectedDeviceId } = useAppStore.getState();
+    const { left, right, options, directories } = get();
+    const hosts = devices.filter(isRemoteWorkspaceHost);
+    const local = directories.local ?? (workspace?.type === "local" ? workspace.dir : null);
+    const workspaceDevice = workspace?.type === "device" ? workspace.device_id : null;
+    for (const side of TRANSFER_SIDES) {
+      const pane = side === "left" ? left : right;
+      if (pane.endpoint || pane.generation !== 0) continue;
+      const id = side === "left" ? options.left_device_id : options.device_id;
+      const preferred = hosts.find((d) => d.id === id);
+      const device = side === "left" ? preferred : options.right_local ? undefined
+        : preferred ?? hosts.find((d) => d.id === workspaceDevice) ?? hosts.find((d) => d.id === selectedDeviceId) ?? hosts[0];
       if (device) {
-        const path = rememberedDeviceDirectory(get().directories, device.id)
+        const path = rememberedDeviceDirectory(directories, device.id)
           ?? (workspace?.type === "device" && workspace.device_id === device.id ? workspace.path : device.workspace_root);
-        void get().browse("device", { type: "device", device_id: device.id, path });
+        void get().browse(side, { type: "device", device_id: device.id, path });
+      } else if (side === "left" || options.right_local) {
+        if (local) void get().browse(side, { type: "local", dir: local });
+        else if (side === "left" && id) set((s) => ({ options: optionsForLocation(s.options, side, { type: "local" }) }));
       }
     }
   },
@@ -104,10 +126,16 @@ export const useTransferStore = create<State>((set, get) => ({
   prepare: async (side, excludeProjectFiles, paths) => {
     const state = get();
     if (state.planning || state.plan || state.deviceMutating) return;
-    const source = state[side], target = state[side === "local" ? "device" : "local"];
+    const source = state[side], target = state[otherTransferSide(side)];
     const selected = (paths ?? source.selected).slice();
     if (source.loading || target.loading || !source.directory || !target.directory || !selected.length) return;
-    await prepareTransfer(source.directory.endpoint, target.directory.endpoint, selected, excludeProjectFiles, "panel", null);
+    const from = source.directory.endpoint, to = target.directory.endpoint;
+    if (sameTransferHost(from, to)) { set({ error: i18n.t("transfer.distinctLocations") }); return; }
+    const devices = useAppStore.getState().devices;
+    if (source.sourceRevision !== workspaceSourceRevision(from, devices) || target.sourceRevision !== workspaceSourceRevision(to, devices)) {
+      set({ error: i18n.t("transfer.directoryChanged") }); return;
+    }
+    await prepareTransfer(from, to, selected, excludeProjectFiles, "panel", null);
   },
   requestWorkspaceTransfer: async (workspace, path, directory) => {
     if (get().planning || get().plan || get().deviceMutating || get().workspaceTransfer || !path) return;
@@ -171,7 +199,7 @@ export const useTransferStore = create<State>((set, get) => ({
       if (transferActive(task.state)) continue;
       const old = previous.find((t) => t.id === task.id);
       if ((!old || !transferActive(old.state)) && !get().registeredIds.includes(task.id)) continue;
-      for (const side of ["local", "device"] as const) {
+      for (const side of TRANSFER_SIDES) {
         const browser = get()[side];
         if (browser.endpoint && workspaceRefEquals(browser.endpoint, task.target)) void get().browse(side, browser.endpoint);
       }
@@ -181,7 +209,11 @@ export const useTransferStore = create<State>((set, get) => ({
   },
   seed: (workspace, path) => {
     if (workspace) {
-      const side = workspace.type === "local" ? "local" : "device";
+      const preferred = workspace.type === "local" ? "left" : "right";
+      const side = ([preferred, otherTransferSide(preferred)] as const).find((side) => {
+        const endpoint = get()[side].endpoint;
+        return endpoint && sameTransferHost(endpoint, workspace);
+      }) ?? preferred;
       const slash = path?.lastIndexOf("/") ?? -1;
       const parent = slash >= 0 ? path!.slice(0, slash) : "";
       const selection = path ? [path.slice(slash + 1)] : [];
@@ -269,7 +301,7 @@ export function revealTransferPanel() {
 async function refreshWorkspaceAfterTransfer(task: TransferSummary) {
   const state = useAppStore.getState();
   const workspace = state.workspace;
-  const sameWorkspaceHost = workspace && workspace.type === task.target.type && (workspace.type !== "device" || task.target.type === "device" && workspace.device_id === task.target.device_id);
+  const sameWorkspaceHost = workspace && sameTransferHost(workspace, task.target);
   const matches = state.openTabs.map((tab) => { const origin = editorFileSource(tab, workspace); return { tab, origin, path: origin ? workspaceTransferPath(origin.workspace, origin.path, task.target) : null }; }).filter((item) => item.origin && item.path !== null);
   if (!sameWorkspaceHost && !matches.length) return;
   const detail = await transferApi.task(task.id);

@@ -1,10 +1,10 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { errorMessage, type DeviceProfile, type WorkspaceRef } from "../api";
+import { errorMessage, isRemoteWorkspaceHost, type DeviceProfile, type WorkspaceRef } from "../api";
 import { useAppStore, workspaceLabel } from "../store";
 import { useTransferStore } from "../transferStore";
-import { appendEndpoint, endpointPath, transferActive, transferApi, transferBytes, type TransferEntry } from "../transferApi";
-import { deviceFileBlocker, deviceFileContext } from "../transferFileActions";
+import { appendEndpoint, endpointPath, otherTransferSide, sameTransferHost, transferActive, transferBytes, type TransferEntry, type TransferSide } from "../transferApi";
+import { deviceFileBlocker, deviceFileContext, deviceFileContextCurrent, mutateDeviceFile, type DeviceFileContext } from "../transferFileActions";
 import { workspaceSourceRevision } from "../workspaceRun";
 import { uploadBusy } from "../editorDocument";
 import type { PanelComponentProps } from "../panels/components";
@@ -27,10 +27,11 @@ function parentEndpoint(endpoint: WorkspaceRef): WorkspaceRef {
   return endpoint.type === "local" ? { type: "local", dir: parent } : { ...endpoint, path: parent };
 }
 
-function Browser({ side, hidden, exclude }: { side: "local" | "device"; hidden: boolean; exclude: boolean }) {
+function Browser({ side, hidden, exclude }: { side: TransferSide; hidden: boolean; exclude: boolean }) {
   const { t } = useTranslation();
   const browser = useTransferStore((s) => s[side]);
-  const target = useTransferStore((s) => s[side === "local" ? "device" : "local"]);
+  const target = useTransferStore((s) => s[otherTransferSide(side)]);
+  const options = useTransferStore((s) => s.options);
   const planning = useTransferStore((s) => s.planning);
   const plan = useTransferStore((s) => s.plan);
   const deviceMutating = useTransferStore((s) => s.deviceMutating);
@@ -40,18 +41,19 @@ function Browser({ side, hidden, exclude }: { side: "local" | "device"; hidden: 
   const devices = useAppStore((s) => s.devices);
   const appBusy = useAppStore((s) => s.updating || s.saving || s.starting || s.guarding || s.workspaceMutating || uploadBusy(s));
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [fileRequest, setFileRequest] = useState<TransferFileRequest | null>(null);
-  const hosts = devices.filter((d) => ["ssh", "wsl"].includes(d.transport));
+  const [fileRequest, setFileRequest] = useState<{ context: DeviceFileContext; request: TransferFileRequest } | null>(null);
+  const hosts = devices.filter(isRemoteWorkspaceHost);
   const [path, setPath] = useState(browser.endpoint ? endpointPath(browser.endpoint) : "");
-  const [deviceId, setDeviceId] = useState(browser.endpoint?.type === "device" ? browser.endpoint.device_id : "");
+  const local = browser.endpoint ? browser.endpoint.type === "local" : side === "left" ? !options.left_device_id : !!options.right_local;
+  const deviceId = browser.endpoint?.type === "device" ? browser.endpoint.device_id
+    : local ? "" : (side === "left" ? options.left_device_id : options.device_id) ?? "";
   const deviceLabel = (device: DeviceProfile) => `${device.name} · ${device.transport.toUpperCase()}${device.transport === "ssh" ? ` · ${device.host}` : ""}`;
   const selectedDevice = hosts.find((device) => device.id === deviceId);
   const [page, setPage] = useState(0);
   useEffect(() => {
     setPath(browser.endpoint ? endpointPath(browser.endpoint) : "");
-    setDeviceId(browser.endpoint?.type === "device" ? browser.endpoint.device_id : "");
     setPage(0);
-  }, [browser.endpoint]);
+  }, [browser.endpoint, local, deviceId]);
   const sourceRevision = workspaceSourceRevision(browser.endpoint, devices);
   useEffect(() => {
     setMenu(null);
@@ -59,40 +61,39 @@ function Browser({ side, hidden, exclude }: { side: "local" | "device"; hidden: 
   }, [browser.generation, sourceRevision]);
   const browse = (endpoint: WorkspaceRef) => void useTransferStore.getState().browse(side, endpoint);
   const submit = (value = path) => {
-    if (browser.loading || !value.trim() || (side === "device" && !deviceId)) return;
-    browse(side === "local" ? { type: "local", dir: value } : { type: "device", device_id: deviceId, path: value });
+    if (browser.loading || !value.trim() || (!local && !selectedDevice)) return;
+    browse(local ? { type: "local", dir: value } : { type: "device", device_id: deviceId, path: value });
   };
   const chooseFolder = async () => {
+    const generation = browser.generation;
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const dir = await open({ directory: true, multiple: false, title: t("transfer.chooseFolder") });
-      if (typeof dir === "string") browse({ type: "local", dir });
+      const current = useTransferStore.getState();
+      if (typeof dir === "string" && current[side].generation === generation && !current.deviceMutating) browse({ type: "local", dir });
     } catch (error) { useTransferStore.setState({ error: errorMessage(error) }); }
   };
   const entries = browser.directory?.entries.filter((e) => hidden || !e.name.startsWith(".")) ?? [];
   const selectable = entries.filter((e) => ["file", "dir"].includes(e.kind));
   const currentPage = Math.min(page, Math.max(0, Math.ceil(entries.length / 100) - 1));
-  const unavailable = planning || !!plan || deviceMutating || browser.loading || target.loading || !browser.directory || !target.directory;
-  const fileBlocker = deviceFileBlocker(side === "device" ? deviceFileContext() : null);
+  const sameHost = browser.directory && target.directory && sameTransferHost(browser.directory.endpoint, target.directory.endpoint);
+  const unavailable = planning || !!plan || deviceMutating || browser.loading || target.loading || !browser.directory || !target.directory || !!sameHost;
+  const fileBlocker = local ? null : deviceFileBlocker(deviceFileContext(side));
   const fileUnavailable = !!fileBlocker || appBusy || deviceMutating || deviceTransferring;
   const selectedEntry = browser.selected.length === 1 ? selectable.find((e) => e.name === browser.selected[0]) : undefined;
-  const requestFileAction = (type: TransferFileRequest["type"], entry?: TransferEntry) => {
-    const context = deviceFileContext();
+  const requestFileAction = (type: TransferFileRequest["type"], entry?: TransferEntry, context = deviceFileContext(side)) => {
     if (!context) return;
     const blocked = deviceFileBlocker(context);
     if (blocked) { useTransferStore.setState({ error: blocked }); return; }
-    setFileRequest({ context, type, name: entry?.name, directory: entry?.kind === "dir" });
+    setFileRequest({ context, request: { endpoint: context.endpoint, type, name: entry?.name, directory: entry?.kind === "dir" } });
   };
   const openFileMenu = (event: MouseEvent, entry?: TransferEntry) => {
-    if (side !== "device") return;
+    if (local) return;
     event.preventDefault(); event.stopPropagation();
-    const context = deviceFileContext();
+    const context = deviceFileContext(side);
     if (!context) return;
     const disabled = !!deviceFileBlocker(context);
-    const open = (type: TransferFileRequest["type"]) => {
-      if (deviceFileBlocker(context)) return;
-      setFileRequest({ context, type, name: entry?.name, directory: entry?.kind === "dir" });
-    };
+    const open = (type: TransferFileRequest["type"]) => requestFileAction(type, entry, context);
     const entries: MenuEntry[] = entry ? [
       { label: t("workspace.rename"), disabled: disabled || !["file", "dir"].includes(entry.kind), onSelect: () => open("rename") },
       { label: t("workspace.delete"), danger: true, disabled: disabled || !["file", "dir"].includes(entry.kind), onSelect: () => open("delete") },
@@ -103,33 +104,42 @@ function Browser({ side, hidden, exclude }: { side: "local" | "device"; hidden: 
     setMenu({ ...contextMenuPosition(event.clientX, event.clientY, entries.length), entries });
   };
   const targetLabel = target.directory ? workspaceLabel(target.directory.endpoint, devices) : "";
-  const actionTitle = (name: string) => targetLabel ? t(side === "local" ? "transfer.uploadTo" : "transfer.downloadTo", { name, path: targetLabel }) : t("transfer.chooseTarget");
+  const targetLocal = target.endpoint ? target.endpoint.type === "local" : side === "right" ? !options.left_device_id : !!options.right_local;
+  const action = local ? "upload" : targetLocal ? "download" : "copy";
+  const actionTitle = (name: string) => sameHost ? t("transfer.distinctLocations")
+    : targetLabel ? t(`transfer.${action}To`, { name, path: targetLabel }) : t("transfer.chooseTarget");
   return <div className="transfer-browser">
-    <div className="transfer-browser-heading"><span className="transfer-browser-title">
-      <Icon name={side === "local" ? "monitor" : "server"} />
-      <strong>{t(`transfer.${side}`)}</strong></span>
-      {side === "device" &&
-        <select aria-label={t("transfer.selectDevice")} title={selectedDevice ? deviceLabel(selectedDevice) : t("transfer.selectDevice")} value={deviceId} onChange={(event) => {
-          const id = event.target.value; setDeviceId(id);
-          void useTransferStore.getState().openDevice(id);
-        }} disabled={deviceMutating}><option value="">{t("transfer.selectDevice")}</option>{hosts.map((d) => <option key={d.id} value={d.id}>{deviceLabel(d)}</option>)}</select>}
+    <div className="transfer-browser-heading">
+      <Icon name={local ? "monitor" : "server"} />
+      <select aria-label={t(side === "left" ? "transfer.leftLocation" : "transfer.rightLocation")}
+        title={local ? t("transfer.local") : selectedDevice ? deviceLabel(selectedDevice) : t("transfer.selectDevice")}
+        value={local ? "local" : selectedDevice ? `device:${deviceId}` : ""} onChange={(event) => {
+          const value = event.target.value;
+          const device = hosts.find((host) => `device:${host.id}` === value);
+          void useTransferStore.getState().chooseLocation(side, value === "local" ? { type: "local" }
+            : device ? { type: "device", device_id: device.id } : null);
+        }} disabled={deviceMutating}>
+        {(side === "right" || !local && !selectedDevice) && <option value="">{t("transfer.selectDevice")}</option>}
+        <option value="local">{t("transfer.local")}</option>
+        {hosts.map((d) => <option key={d.id} value={`device:${d.id}`}>{deviceLabel(d)}</option>)}
+      </select>
     </div>
     <form className="transfer-path" onSubmit={(event) => { event.preventDefault(); if (!deviceMutating) submit(); }}>
       <button type="button" aria-label={t("transfer.up")} title={t("transfer.up")} disabled={!browser.directory || browser.loading || deviceMutating} onMouseDown={preserveContentFocus} onClick={() => browser.endpoint && browse(parentEndpoint(browser.endpoint))}><Icon name="arrowUp" /></button>
-      {side === "device" && <button type="button" aria-label={t("transfer.resetDeviceRoot")} title={t("transfer.resetDeviceRoot")}
-        disabled={!selectedDevice?.workspace_root.trim() || browser.loading || deviceMutating} onMouseDown={preserveContentFocus} onClick={() => void useTransferStore.getState().resetDeviceRoot(deviceId)}><Icon name="folder" /></button>}
-      <div className="transfer-address"><DirectoryPathInput label={t("transfer.path")} placeholder={side === "local" ? t("transfer.localPath") : "/home"}
+      {!local && <button type="button" aria-label={t("transfer.resetDeviceRoot")} title={t("transfer.resetDeviceRoot")}
+        disabled={!selectedDevice?.workspace_root.trim() || browser.loading || deviceMutating} onMouseDown={preserveContentFocus} onClick={() => void useTransferStore.getState().resetDeviceRoot(side, deviceId)}><Icon name="folder" /></button>}
+      <div className="transfer-address"><DirectoryPathInput label={t("transfer.path")} placeholder={local ? t("transfer.localPath") : "/home"}
         value={path} onChange={setPath} onNavigate={(value) => { if (!deviceMutating) submit(value); }}
-        endpoint={side === "local" ? { type: "local", dir: path } : deviceId ? { type: "device", device_id: deviceId, path } : null}
-        contextKey={JSON.stringify([side, deviceId, sourceRevision])} directory={browser.directory} disabled={browser.loading || deviceMutating} />
-        {side === "local" && <button type="button" aria-label={t("transfer.chooseFolder")} title={t("transfer.chooseFolder")} disabled={browser.loading} onClick={() => void chooseFolder()}>
+        endpoint={local ? { type: "local", dir: path } : selectedDevice ? { type: "device", device_id: deviceId, path } : null}
+        contextKey={JSON.stringify([side, local, deviceId, sourceRevision])} directory={browser.directory} disabled={browser.loading || deviceMutating} />
+        {local && <button type="button" aria-label={t("transfer.chooseFolder")} title={t("transfer.chooseFolder")} disabled={browser.loading || deviceMutating} onClick={() => void chooseFolder()}>
           <Icon name="folderOpen" />
         </button>}
-        <button type="submit" aria-label={t("transfer.go")} title={t("transfer.go")} disabled={deviceMutating || browser.loading || !path.trim() || (side === "device" && !deviceId)} onMouseDown={preserveContentFocus}><Icon name="arrowRight" /></button>
+        <button type="submit" aria-label={t("transfer.go")} title={t("transfer.go")} disabled={deviceMutating || browser.loading || !path.trim() || (!local && !selectedDevice)} onMouseDown={preserveContentFocus}><Icon name="arrowRight" /></button>
       </div>
       <button type="button" aria-label={t("transfer.refresh")} title={t("transfer.refresh")} disabled={!browser.endpoint || browser.loading || deviceMutating} onMouseDown={preserveContentFocus} onClick={() => browser.endpoint && browse(browser.endpoint)}><Icon name="refresh" className={browser.loading ? "icon-spinning" : ""} /></button>
     </form>
-    {side === "device" ? <div className="transfer-file-actions" role="toolbar" aria-label={t("transfer.fileManagement")} title={fileBlocker ?? undefined}>
+    {!local ? <div className="transfer-file-actions" role="toolbar" aria-label={t("transfer.fileManagement")} title={fileBlocker ?? undefined}>
       <button disabled={fileUnavailable} onClick={() => requestFileAction("create-file")}>{t("workspace.newFile")}</button>
       <button disabled={fileUnavailable} onClick={() => requestFileAction("create-dir")}>{t("workspace.newDir")}</button>
       <button disabled={fileUnavailable || !selectedEntry} onClick={() => selectedEntry && requestFileAction("rename", selectedEntry)}>{t("workspace.rename")}</button>
@@ -149,22 +159,26 @@ function Browser({ side, hidden, exclude }: { side: "local" | "device"; hidden: 
           }}><FileIcon name={entry.name} directory={entry.kind === "dir"} /><span>{entry.name}</span></button>
             {!["file", "dir"].includes(entry.kind) && <small>{t("transfer.unsupported")}</small>}</td>
           <td className="transfer-file-size">{entry.kind === "file" ? transferBytes(entry.size) : "—"}</td>
-          <td><button className="transfer-entry-action" disabled={unavailable || !["file", "dir"].includes(entry.kind)} title={actionTitle(entry.name)} aria-label={actionTitle(entry.name)} onClick={() => void useTransferStore.getState().prepare(side, exclude, [entry.name])}>{side === "local" ? <>{t("transfer.upload")} <span aria-hidden="true">→</span></> : <><span aria-hidden="true">←</span> {t("transfer.download")}</>}</button></td>
+          <td><button className="transfer-entry-action" disabled={unavailable || !["file", "dir"].includes(entry.kind)} title={actionTitle(entry.name)} aria-label={actionTitle(entry.name)} onClick={() => void useTransferStore.getState().prepare(side, exclude, [entry.name])}>{side === "left" ? <>{t(`transfer.${action}`)} <span aria-hidden="true">→</span></> : <><span aria-hidden="true">←</span> {t(`transfer.${action}`)}</>}</button></td>
         </tr>)}</tbody></table>}
       {entries.length === 0 && !browser.error && <div role={browser.loading ? "status" : undefined}>
         <EmptyState compact icon={browser.loading ? "refresh" : "folderOpen"}
-          title={t(browser.loading ? "transfer.loading" : browser.directory ? "transfer.emptyDirectory" : side === "device" && !deviceId ? "transfer.selectDevice" : "transfer.chooseDirectory")}
-          description={!browser.loading && !browser.directory && side === "device" && deviceId ? t("transfer.chooseDirectoryHint") : undefined}>
-          {!browser.loading && !browser.directory && side === "local" && <button onClick={() => void chooseFolder()}><Icon name="folderOpen" />{t("transfer.chooseFolder")}</button>}
+          title={t(browser.loading ? "transfer.loading" : browser.directory ? "transfer.emptyDirectory" : !local && !selectedDevice ? "transfer.selectDevice" : "transfer.chooseDirectory")}
+          description={!browser.loading && !browser.directory && selectedDevice ? t("transfer.chooseDirectoryHint") : undefined}>
+          {!browser.loading && !browser.directory && local && <button disabled={deviceMutating} onClick={() => void chooseFolder()}><Icon name="folderOpen" />{t("transfer.chooseFolder")}</button>}
         </EmptyState>
       </div>}
     </div>
     {entries.length > 100 && <div className="transfer-file-pages"><button aria-label={t("transfer.previousPage")} disabled={currentPage === 0} onMouseDown={preserveContentFocus} onClick={() => setPage(currentPage - 1)}>←</button> {currentPage + 1} / {Math.ceil(entries.length / 100)} <button aria-label={t("transfer.nextPage")} disabled={(currentPage + 1) * 100 >= entries.length} onMouseDown={preserveContentFocus} onClick={() => setPage(currentPage + 1)}>→</button></div>}
     {browser.selected.length > 0 && <div className="transfer-selection-actions">
-      <button className="transfer-batch-action" disabled={unavailable} title={actionTitle(browser.selected.join(", "))} onClick={() => void useTransferStore.getState().prepare(side, exclude)}>{t(side === "local" ? "transfer.uploadSelected" : "transfer.downloadSelected", { count: browser.selected.length })}</button>
+      <button className="transfer-batch-action" disabled={unavailable} title={actionTitle(browser.selected.join(", "))} onClick={() => void useTransferStore.getState().prepare(side, exclude)}>{t(`transfer.${action}Selected`, { count: browser.selected.length })}</button>
     </div>}
-    {side === "device" && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
-    {fileRequest && <TransferFileDialog request={fileRequest} onClose={() => setFileRequest(null)} />}
+    {!local && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
+    {fileRequest && <TransferFileDialog request={fileRequest.request} onClose={() => setFileRequest(null)} controller={{
+      current: () => deviceFileContextCurrent(fileRequest.context),
+      mutate: (action) => mutateDeviceFile(fileRequest.context, action),
+      error: () => useTransferStore.getState().error,
+    }} />}
   </div>;
 }
 
@@ -174,6 +188,8 @@ export function FileTransferPanel({ visible, collapsed, onToggleCollapse }: Pane
   const plan = useTransferStore((s) => s.plan);
   const planOwner = useTransferStore((s) => s.planOwner);
   const error = useTransferStore((s) => s.error);
+  const left = useTransferStore((s) => s.left.directory?.endpoint);
+  const right = useTransferStore((s) => s.right.directory?.endpoint);
   const devices = useAppStore((s) => s.devices);
   const workspace = useAppStore((s) => s.workspace);
   const selectedDeviceId = useAppStore((s) => s.selectedDeviceId);
@@ -198,7 +214,8 @@ export function FileTransferPanel({ visible, collapsed, onToggleCollapse }: Pane
         <label><input type="checkbox" checked={exclude} onChange={(e) => setExclude(e.target.checked)} /> {t("transfer.projectFiles")}</label>
         <details className="transfer-limits"><summary>{t("transfer.limitLabel")}</summary><p>{t("transfer.limits")}</p></details>
       </div>
-      <div className="transfer-browsers"><Browser side="local" hidden={hidden} exclude={exclude} /><Browser side="device" hidden={hidden} exclude={exclude} /></div>
+      <div className="transfer-browsers"><Browser side="left" hidden={hidden} exclude={exclude} /><Browser side="right" hidden={hidden} exclude={exclude} /></div>
+      {left && right && sameTransferHost(left, right) && <p role="status" className="transfer-hint">{t("transfer.distinctLocations")}</p>}
       {planning && <p role="status" className="transfer-hint">{t("transfer.scanning")}</p>}
       {error && <div role="alert" className="transfer-error">{error} <button aria-label={t("transfer.dismiss")} onMouseDown={preserveContentFocus} onClick={() => useTransferStore.setState({ error: null })}>×</button></div>}
       <TransferQueue visible={visible} />

@@ -42,8 +42,8 @@ api.listWorkspaceDir = async (workspace) => { requests.push({ command: "workspac
 api.closeWorkspaceSession = async () => { requests.push({ command: "close-session", path: "" }); };
 useAppStore.setState({ devices, selectedDeviceId: "wsl", workspace: deviceWorkspace("wsl", "/original"), environmentReady: true,
   confirmAllUnsaved: async () => controls.approve });
-await useTransferStore.getState().browse("local", localWorkspace("C:\\work"));
-await useTransferStore.getState().browse("device", deviceWorkspace("wsl", "/srv/workspaces"));
+await useTransferStore.getState().browse("left", localWorkspace("C:\\work"));
+await useTransferStore.getState().browse("right", deviceWorkspace("wsl", "/srv/workspaces"));
 Object.assign(window, { directoryFixture: { requests, controls, app: useAppStore, transfers: useTransferStore } });
 function Fixture() {
   return <main style={{ height: "100%", display: "flex", flexDirection: "column" }}>

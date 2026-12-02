@@ -2,26 +2,26 @@ import { api, errorMessage, workspaceRefEquals, type WorkspaceRef } from "./api"
 import { uploadBusy } from "./editorDocument";
 import i18n from "./i18n";
 import { useAppStore } from "./store";
-import { appendEndpoint, transferActive, workspaceTransferPath } from "./transferApi";
+import { appendEndpoint, transferActive, TRANSFER_SIDES, workspaceTransferPath, type TransferSide } from "./transferApi";
 import { useTransferStore } from "./transferStore";
 import { workspaceSourceRevision } from "./workspaceRun";
 import { joinPath, parentOf } from "./workspaceTree";
 import { applyDeviceEditorMutation, deviceEditorTargets, editorSourceCurrent } from "./editorSources";
 
-export interface DeviceFileContext { endpoint: WorkspaceRef; generation: number; revision: string | null }
+export interface DeviceFileContext { side: TransferSide; endpoint: WorkspaceRef; generation: number; revision: string | null }
 export type DeviceFileAction =
   | { type: "create"; name: string; kind: "file" | "dir" }
   | { type: "rename"; name: string; newName: string }
   | { type: "delete"; name: string };
 
-export function deviceFileContext(): DeviceFileContext | null {
-  const browser = useTransferStore.getState().device;
+export function deviceFileContext(side: TransferSide): DeviceFileContext | null {
+  const browser = useTransferStore.getState()[side];
   return browser.directory && browser.directory.endpoint.type === "device" && !browser.loading
-    ? { endpoint: browser.directory.endpoint, generation: browser.generation, revision: browser.sourceRevision } : null;
+    ? { side, endpoint: browser.directory.endpoint, generation: browser.generation, revision: browser.sourceRevision } : null;
 }
 
 export function deviceFileContextCurrent(context: DeviceFileContext): boolean {
-  const browser = useTransferStore.getState().device;
+  const browser = useTransferStore.getState()[context.side];
   return !browser.loading && browser.generation === context.generation
     && workspaceRefEquals(browser.directory?.endpoint ?? null, context.endpoint)
     && context.revision === workspaceSourceRevision(context.endpoint, useAppStore.getState().devices);
@@ -54,14 +54,17 @@ export async function mutateDeviceFile(context: DeviceFileContext, action: Devic
   const fail = (message: string) => { useTransferStore.setState({ error: message }); return false; };
   const blocked = deviceFileBlocker(context);
   if (blocked) return fail(blocked);
-  const entry = state.device.directory!.entries.find((e) => e.name === action.name);
+  const browser = state[context.side];
+  const entry = browser.directory!.entries.find((e) => e.name === action.name);
   if (action.type !== "create" && (!entry || !["file", "dir"].includes(entry.kind))) return fail(i18n.t("transfer.directoryChanged"));
   useTransferStore.setState({ error: null });
   const { success, started } = await performDeviceFileAction(context.endpoint, "", action, () => deviceFileContextCurrent(context), (message) => { fail(message); });
   // A failed recursive deletion may still have removed children: refresh on either outcome.
   if (started && (success || action.type === "delete") && deviceFileContextCurrent(context)) {
-    const selection = success ? action.type === "delete" ? [] : [action.type === "rename" ? action.newName : action.name] : state.device.selected;
-    await useTransferStore.getState().browse("device", context.endpoint, selection);
+    const selection = success ? action.type === "delete" ? [] : [action.type === "rename" ? action.newName : action.name] : browser.selected;
+    const current = useTransferStore.getState();
+    await Promise.all(TRANSFER_SIDES.filter((side) => workspaceRefEquals(current[side].directory?.endpoint ?? null, context.endpoint))
+      .map((side) => current.browse(side, context.endpoint, side === context.side ? selection : current[side].selected)));
   }
   return success;
 }

@@ -40,8 +40,8 @@ async function fileBrowser(t: test.TestContext, transport: "ssh" | "wsl" = "ssh"
   t.mock.method(transferApi, "list", async (endpoint) => ({ ...directory(endpoint), entries: [
     ...directory(endpoint).entries, { name: "folder", ...attrs, kind: "dir" }, { name: "workspace", ...attrs, kind: "dir" },
   ] }));
-  await useTransferStore.getState().browse("device", endpoint);
-  return { endpoint, context: deviceFileContext()! };
+  await useTransferStore.getState().browse("right", endpoint);
+  return { endpoint, context: deviceFileContext("right")! };
 }
 
 for (const transport of ["ssh", "wsl"] as const) {
@@ -51,17 +51,17 @@ for (const transport of ["ssh", "wsl"] as const) {
     const rename = t.mock.method(api, "renameWorkspaceEntry", async () => {});
     const remove = t.mock.method(api, "deleteWorkspaceEntry", async () => {});
     for (const kind of ["file", "dir"] as const) {
-      assert.equal(await mutateDeviceFile(deviceFileContext()!, { type: "create", name: kind === "file" ? "new.bin" : "folder", kind }), true);
+      assert.equal(await mutateDeviceFile(deviceFileContext("right")!, { type: "create", name: kind === "file" ? "new.bin" : "folder", kind }), true);
       assert.deepEqual(create.mock.calls.at(-1)?.arguments, [endpoint, kind === "file" ? "new.bin" : "folder", kind]);
     }
-    assert.equal(await mutateDeviceFile(deviceFileContext()!, { type: "rename", name: "a.bin", newName: "renamed.bin" }), true);
+    assert.equal(await mutateDeviceFile(deviceFileContext("right")!, { type: "rename", name: "a.bin", newName: "renamed.bin" }), true);
     assert.deepEqual(rename.mock.calls[0].arguments, [endpoint, "a.bin", "renamed.bin"]);
     for (const name of ["a.bin", "folder"]) {
-      assert.equal(await mutateDeviceFile(deviceFileContext()!, { type: "delete", name }), true);
+      assert.equal(await mutateDeviceFile(deviceFileContext("right")!, { type: "delete", name }), true);
       assert.deepEqual(remove.mock.calls.at(-1)?.arguments, [endpoint, name]);
     }
     assert.equal(useTransferStore.getState().deviceMutating, false);
-    assert.equal(useTransferStore.getState().device.error, null);
+    assert.equal(useTransferStore.getState().right.error, null);
   });
 }
 
@@ -71,9 +71,9 @@ test("device file operations reject stale directories, stale connections and inv
   for (const name of ["", ".", "..", "../escape", "/absolute", "a/b", "a\\b", "a\0b"]) {
     assert.equal(await mutateDeviceFile(context, { type: "create", name, kind: "file" }), false);
   }
-  await useTransferStore.getState().browse("device", { ...endpoint, path: "/elsewhere" });
+  await useTransferStore.getState().browse("right", { ...endpoint, path: "/elsewhere" });
   assert.equal(await mutateDeviceFile(context, { type: "create", name: "safe", kind: "file" }), false);
-  const changedConnection = deviceFileContext()!;
+  const changedConnection = deviceFileContext("right")!;
   useAppStore.setState((s) => ({ devices: s.devices.map((d) => ({ ...d, revision: "connection-2" })) }));
   assert.equal(await mutateDeviceFile(changedConnection, { type: "create", name: "safe", kind: "file" }), false);
   assert.equal(create.mock.callCount(), 0);
@@ -83,12 +83,12 @@ test("a directory response from an obsolete connection cannot enable device file
   const { endpoint } = await fileBrowser(t);
   let finish!: (result: TransferDirectory) => void;
   t.mock.method(transferApi, "list", () => new Promise<TransferDirectory>((resolve) => { finish = resolve; }));
-  const pending = useTransferStore.getState().browse("device", endpoint);
+  const pending = useTransferStore.getState().browse("right", endpoint);
   useAppStore.setState((s) => ({ devices: s.devices.map((d) => ({ ...d, revision: "connection-2" })) }));
   finish(directory(endpoint)); await pending;
-  assert.equal(deviceFileContext(), null);
-  assert.equal(useTransferStore.getState().device.loading, false);
-  assert.match(useTransferStore.getState().device.error!, /设备或目录已变化/);
+  assert.equal(deviceFileContext("right"), null);
+  assert.equal(useTransferStore.getState().right.loading, false);
+  assert.match(useTransferStore.getState().right.error!, /设备或目录已变化/);
 });
 
 test("file mutations are blocked by device transfers and prevent duplicate mutation or planning", async (t) => {
@@ -105,13 +105,13 @@ test("file mutations are blocked by device transfers and prevent duplicate mutat
   useTransferStore.setState({ plan: null });
   let finish!: () => void;
   t.mock.method(api, "createWorkspaceEntry", () => new Promise<void>((resolve) => { finish = resolve; }));
-  await useTransferStore.getState().browse("local", local, ["a.bin"]);
+  await useTransferStore.getState().browse("left", local, ["a.bin"]);
   const scan = t.mock.method(transferApi, "plan", async () => plan);
   const retry = t.mock.method(transferApi, "retry", async () => plan);
   const pending = mutateDeviceFile(context, { type: "create", name: "safe", kind: "file" });
   assert.equal(useTransferStore.getState().deviceMutating, true);
   assert.equal(await mutateDeviceFile(context, { type: "create", name: "second", kind: "file" }), false);
-  await useTransferStore.getState().prepare("local", false);
+  await useTransferStore.getState().prepare("left", false);
   await useTransferStore.getState().retry("task");
   assert.equal(scan.mock.callCount(), 0); assert.equal(retry.mock.callCount(), 0);
   finish(); await pending;
@@ -124,11 +124,11 @@ test("backend file-operation errors remain visible and do not discard the direct
   assert.equal(await mutateDeviceFile(context, { type: "rename", name: "a.bin", newName: ".env" }), false);
   assert.match(useTransferStore.getState().error!, /目标已存在/);
   assert.equal(useTransferStore.getState().deviceMutating, false);
-  assert.ok(deviceFileContext());
+  assert.ok(deviceFileContext("right"));
   t.mock.method(api, "deleteWorkspaceEntry", async () => { throw new Error("permission denied"); });
-  const before = useTransferStore.getState().device.generation;
+  const before = useTransferStore.getState().right.generation;
   assert.equal(await mutateDeviceFile(context, { type: "delete", name: "folder" }), false);
-  assert.ok(useTransferStore.getState().device.generation > before, "refresh partially deleted directories");
+  assert.ok(useTransferStore.getState().right.generation > before, "refresh partially deleted directories");
   assert.match(useTransferStore.getState().error!, /permission denied/);
 });
 
@@ -143,21 +143,21 @@ test("device mutations inside a workspace keep open tabs, drafts and directories
   t.mock.method(api, "renameWorkspaceEntry", async () => {});
   t.mock.method(api, "renameWorkspaceCommands", async () => {});
   const remove = t.mock.method(api, "deleteWorkspaceEntry", async () => {});
-  assert.equal(await mutateDeviceFile(deviceFileContext()!, { type: "create", name: "created", kind: "dir" }), true);
-  assert.equal(await mutateDeviceFile(deviceFileContext()!, { type: "rename", name: "a.bin", newName: "renamed.bin" }), true);
+  assert.equal(await mutateDeviceFile(deviceFileContext("right")!, { type: "create", name: "created", kind: "dir" }), true);
+  assert.equal(await mutateDeviceFile(deviceFileContext("right")!, { type: "rename", name: "a.bin", newName: "renamed.bin" }), true);
   assert.equal(useAppStore.getState().openTabs[0].name, "renamed.bin");
   assert.equal(useAppStore.getState().openTabs[0].fileContent, "dirty");
   assert.equal(useAppStore.getState().activeFile, "renamed.bin");
   assert.equal(useAppStore.getState().runDraft.entry, "renamed.bin");
   // Simulate a fresh listing containing the renamed file.
   t.mock.method(transferApi, "list", async (endpoint) => ({ ...directory(endpoint), entries: [{ name: "renamed.bin", ...attrs }] }));
-  await useTransferStore.getState().browse("device", endpoint);
+  await useTransferStore.getState().browse("right", endpoint);
   const guard = t.mock.method(useAppStore.getState(), "confirmUnsaved", async () => false);
-  assert.equal(await mutateDeviceFile(deviceFileContext()!, { type: "delete", name: "renamed.bin" }), false);
+  assert.equal(await mutateDeviceFile(deviceFileContext("right")!, { type: "delete", name: "renamed.bin" }), false);
   assert.equal(guard.mock.callCount(), 1); assert.equal(remove.mock.callCount(), 0);
   assert.equal(useAppStore.getState().openTabs.length, 1);
   t.mock.method(useAppStore.getState(), "confirmUnsaved", async () => true);
-  assert.equal(await mutateDeviceFile(deviceFileContext()!, { type: "delete", name: "renamed.bin" }), true);
+  assert.equal(await mutateDeviceFile(deviceFileContext("right")!, { type: "delete", name: "renamed.bin" }), true);
   assert.equal(useAppStore.getState().openTabs.length, 0);
   assert.equal(useAppStore.getState().runDraft.entry, "");
 });
@@ -169,11 +169,11 @@ test("changing device directories during an unsaved-file prompt cancels deletion
   t.mock.method(useAppStore.getState(), "confirmUnsaved", () => new Promise<boolean>((resolve) => { confirm = resolve; }));
   const remove = t.mock.method(api, "deleteWorkspaceEntry", async () => {});
   const pending = mutateDeviceFile(context, { type: "delete", name: "a.bin" });
-  await useTransferStore.getState().browse("device", { ...endpoint, path: "/other" });
+  await useTransferStore.getState().browse("right", { ...endpoint, path: "/other" });
   confirm(true);
   assert.equal(await pending, false);
   assert.equal(remove.mock.callCount(), 0);
-  assert.equal(useTransferStore.getState().device.endpoint?.type === "device" && useTransferStore.getState().device.endpoint.path, "/other");
+  assert.equal(useTransferStore.getState().right.endpoint?.type === "device" && useTransferStore.getState().right.endpoint.path, "/other");
 });
 
 test("workspace roots and their ancestors cannot be renamed or deleted from the device browser", async (t) => {
@@ -195,7 +195,10 @@ test("device file controls and recursive-delete confirmation are translated", as
   assert.match(panel, /设备文件管理/); assert.match(panel, /新建文件夹/); assert.match(panel, /重命名/);
   for (const [language, expected] of [["zh", "将永久删除此目录及其中的所有内容"], ["en", "Permanently delete this directory and all its contents"]]) {
     await i18n.changeLanguage(language);
-    const html = renderToStaticMarkup(React.createElement(TransferFileDialog, { request: { context, type: "delete", name: "folder", directory: true }, onClose() {} }));
+    const html = renderToStaticMarkup(React.createElement(TransferFileDialog, {
+      request: { endpoint: context.endpoint, type: "delete", name: "folder", directory: true },
+      onClose() {}, controller: { current: () => true, mutate: async () => true, error: () => null },
+    }));
     assert.ok(html.includes(expected)); assert.ok(html.includes("/data/folder"));
   }
   await i18n.changeLanguage("zh");
@@ -207,9 +210,9 @@ for (const source of [local, { type: "local", dir: "\\\\?\\C:\\data" } as Worksp
   for (const path of [undefined, "a.bin", "nested/a.bin", "nested/folder"]) {
     test(`File Transfer menu opens ${JSON.stringify(source)} at ${path ?? "workspace root"} without starting a transfer`, async (t) => {
       reset(t);
-      const side = source.type === "local" ? "local" : "device";
-      const otherSide = side === "local" ? "device" : "local";
-      const otherEndpoint = side === "local" ? device : local;
+      const side = source.type === "local" ? "left" : "right";
+      const otherSide = side === "left" ? "right" : "left";
+      const otherEndpoint = side === "left" ? device : local;
       const devices = [
         { ...emptyDevice(), id: "ssh", workspace_root: "/default" },
         { ...emptyDevice(), id: "wsl", transport: "wsl" as const, workspace_root: "/default" },
@@ -264,7 +267,7 @@ test("workspace transfer establishes the explicit source before panel restoratio
   useTransferStore.getState().seed(local);
   await Promise.resolve();
   assert.deepEqual(list.mock.calls.map((call) => call.arguments[0]), [local]);
-  assert.deepEqual(useTransferStore.getState().local.directory?.endpoint, local);
+  assert.deepEqual(useTransferStore.getState().left.directory?.endpoint, local);
   assert.equal(useTransferStore.getState().directories.local, local.dir);
 });
 
@@ -275,15 +278,15 @@ test("workspace transfer replaces an existing source browser and ignores its lat
   t.mock.method(transferApi, "list", (endpoint) => endpoint.type === "local" && endpoint.dir === "C:\\old"
     ? new Promise<TransferDirectory>((resolve) => { finish = resolve; }) : Promise.resolve(directory(endpoint)));
   useAppStore.setState({ workspace: local, devices: [] });
-  const pending = useTransferStore.getState().browse("local", { type: "local", dir: "C:\\old" });
-  await useTransferStore.getState().browse("device", device, ["a.bin"]);
-  const target = useTransferStore.getState().device;
+  const pending = useTransferStore.getState().browse("left", { type: "local", dir: "C:\\old" });
+  await useTransferStore.getState().browse("right", device, ["a.bin"]);
+  const target = useTransferStore.getState().right;
   useTransferStore.getState().seed(local, "nested/a.bin");
   await Promise.resolve();
   finish(directory({ type: "local", dir: "C:\\old" })); await pending;
-  assert.deepEqual(useTransferStore.getState().local.directory?.endpoint, { type: "local", dir: "C:\\data\\nested" });
-  assert.deepEqual(useTransferStore.getState().local.selected, ["a.bin"]);
-  assert.equal(useTransferStore.getState().device, target);
+  assert.deepEqual(useTransferStore.getState().left.directory?.endpoint, { type: "local", dir: "C:\\data\\nested" });
+  assert.deepEqual(useTransferStore.getState().left.selected, ["a.bin"]);
+  assert.equal(useTransferStore.getState().right, target);
 });
 
 test("File Transfer menu reports a disconnected workspace host without switching to another device", async (t) => {
@@ -294,9 +297,9 @@ test("File Transfer menu reports a disconnected workspace host without switching
   assert.ok(entry !== "separator" && entry.onSelect && !entry.disabled);
   entry.onSelect();
   await Promise.resolve();
-  assert.deepEqual(useTransferStore.getState().device.endpoint, { ...device, path: "/data/nested" });
-  assert.equal(useTransferStore.getState().device.error, "Device disconnected");
-  assert.equal(useTransferStore.getState().device.loading, false);
+  assert.deepEqual(useTransferStore.getState().right.endpoint, { ...device, path: "/data/nested" });
+  assert.equal(useTransferStore.getState().right.error, "Device disconnected");
+  assert.equal(useTransferStore.getState().right.loading, false);
   assert.equal(useAppStore.getState().layout.panelVisible.transfer, true);
 });
 
@@ -317,12 +320,12 @@ test("late browser responses cannot replace a newer directory or selection", asy
   reset(t);
   let finish!: (directory: TransferDirectory) => void;
   t.mock.method(transferApi, "list", (endpoint: WorkspaceRef) => endpoint.type === "local" && endpoint.dir === local.dir ? new Promise<TransferDirectory>((resolve) => { finish = resolve; }) : Promise.resolve(directory(endpoint)));
-  const old = useTransferStore.getState().browse("local", local);
+  const old = useTransferStore.getState().browse("left", local);
   const newer: WorkspaceRef = { type: "local", dir: "C:\\other" };
-  await useTransferStore.getState().browse("local", newer, ["a.bin"]);
+  await useTransferStore.getState().browse("left", newer, ["a.bin"]);
   finish(directory(local)); await old;
-  assert.deepEqual(useTransferStore.getState().local.endpoint, newer);
-  assert.deepEqual(useTransferStore.getState().local.selected, ["a.bin"]);
+  assert.deepEqual(useTransferStore.getState().left.endpoint, newer);
+  assert.deepEqual(useTransferStore.getState().left.selected, ["a.bin"]);
   assert.equal(useTransferStore.getState().directories.local, "C:\\other");
 });
 
@@ -344,20 +347,20 @@ test("transfer directories persist independently for local, SSH and WSL and rest
   const wsl = { ...ssh, id: "wsl", transport: "wsl" as const };
   useAppStore.setState({ devices: [ssh, wsl], selectedDeviceId: "ssh", workspace: { type: "local", dir: "C:\\workspace" } });
   t.mock.method(transferApi, "list", async (endpoint) => directory(endpoint));
-  await useTransferStore.getState().browse("local", local);
-  await useTransferStore.getState().browse("device", device);
-  await useTransferStore.getState().browse("device", { type: "device", device_id: "wsl", path: "/home/用户/files" });
+  await useTransferStore.getState().browse("left", local);
+  await useTransferStore.getState().browse("right", device);
+  await useTransferStore.getState().browse("right", { type: "device", device_id: "wsl", path: "/home/用户/files" });
   // Simulate fresh browser state and load only the persisted preferences.
   useTransferStore.setState({ ...initial, directories: loadTransferDirectories() });
   useTransferStore.getState().restore();
   await Promise.resolve();
-  assert.deepEqual(useTransferStore.getState().local.endpoint, local);
-  assert.deepEqual(useTransferStore.getState().device.endpoint, device);
-  await useTransferStore.getState().openDevice("wsl");
-  assert.deepEqual(useTransferStore.getState().device.endpoint, { type: "device", device_id: "wsl", path: "/home/用户/files" });
+  assert.deepEqual(useTransferStore.getState().left.endpoint, local);
+  assert.deepEqual(useTransferStore.getState().right.endpoint, device);
+  await useTransferStore.getState().chooseLocation("right", { type: "device", device_id: "wsl" });
+  assert.deepEqual(useTransferStore.getState().right.endpoint, { type: "device", device_id: "wsl", path: "/home/用户/files" });
   useAppStore.setState({ devices: [{ ...ssh, name: "renamed" }, wsl] });
-  await useTransferStore.getState().openDevice("ssh");
-  assert.deepEqual(useTransferStore.getState().device.endpoint, device);
+  await useTransferStore.getState().chooseLocation("right", { type: "device", device_id: "ssh" });
+  assert.deepEqual(useTransferStore.getState().right.endpoint, device);
   assert.deepEqual(loadTransferDirectories(), { local: local.dir, devices: { ssh: "/data", wsl: "/home/用户/files" } });
 });
 
@@ -370,13 +373,13 @@ test("only successful current responses save the normalized directory", async (t
     if (endpoint.type === "device" && endpoint.path === "/missing") throw new Error("not found");
     return directory(endpoint.type === "local" ? { type: "local", dir: "C:\\canonical" } : endpoint);
   });
-  const old = useTransferStore.getState().browse("device", { ...device, path: "/slow" });
-  await useTransferStore.getState().browse("device", { ...device, device_id: "wsl", path: "/files" });
+  const old = useTransferStore.getState().browse("right", { ...device, path: "/slow" });
+  await useTransferStore.getState().browse("right", { ...device, device_id: "wsl", path: "/files" });
   finish(directory({ ...device, path: "/slow" })); await old;
-  await useTransferStore.getState().browse("device", { ...device, device_id: "wsl", path: "/missing" });
-  await useTransferStore.getState().browse("local", local);
+  await useTransferStore.getState().browse("right", { ...device, device_id: "wsl", path: "/missing" });
+  await useTransferStore.getState().browse("left", local);
   assert.deepEqual(loadTransferDirectories(), { local: "C:\\canonical", devices: { wsl: "/files" } });
-  assert.ok(useTransferStore.getState().device.error);
+  assert.ok(useTransferStore.getState().right.error);
 });
 
 test("restore handles devices loading later without replacing an explicitly revealed workspace path", async (t) => {
@@ -387,19 +390,19 @@ test("restore handles devices loading later without replacing an explicitly reve
   t.mock.method(transferApi, "list", async (endpoint) => directory(endpoint));
   useTransferStore.getState().restore();
   await Promise.resolve();
-  assert.equal(useTransferStore.getState().device.endpoint, null);
+  assert.equal(useTransferStore.getState().right.endpoint, null);
   useAppStore.setState({ devices: [{ ...emptyDevice(), id: "ssh", workspace_root: "/default" }], selectedDeviceId: "ssh" });
   useTransferStore.getState().restore();
   await Promise.resolve();
-  assert.deepEqual(useTransferStore.getState().device.endpoint, { ...device, path: "/remembered" });
+  assert.deepEqual(useTransferStore.getState().right.endpoint, { ...device, path: "/remembered" });
   useTransferStore.getState().seed(device, "project/a.bin");
   useTransferStore.getState().restore();
   await Promise.resolve();
-  assert.deepEqual(useTransferStore.getState().device.endpoint, { ...device, path: "/data/project" });
-  assert.deepEqual(useTransferStore.getState().device.selected, ["a.bin"]);
-  await useTransferStore.getState().openDevice("");
+  assert.deepEqual(useTransferStore.getState().right.endpoint, { ...device, path: "/data/project" });
+  assert.deepEqual(useTransferStore.getState().right.selected, ["a.bin"]);
+  await useTransferStore.getState().chooseLocation("right", null);
   useTransferStore.getState().restore();
-  assert.equal(useTransferStore.getState().device.endpoint, null);
+  assert.equal(useTransferStore.getState().right.endpoint, null);
 });
 
 test("new devices fall back to their workspace root and storage failures do not break browsing", async (t) => {
@@ -408,9 +411,9 @@ test("new devices fall back to their workspace root and storage failures do not 
   useAppStore.setState({ devices: [{ ...emptyDevice(), id: "ssh", workspace_root: "/default" }] });
   t.mock.method(localStorage, "setItem", () => { throw new Error("quota"); });
   t.mock.method(transferApi, "list", async (endpoint) => directory(endpoint));
-  await useTransferStore.getState().openDevice("ssh");
-  assert.deepEqual(useTransferStore.getState().device.endpoint, { ...device, path: "/default" });
-  assert.equal(useTransferStore.getState().device.error, null);
+  await useTransferStore.getState().chooseLocation("right", { type: "device", device_id: "ssh" });
+  assert.deepEqual(useTransferStore.getState().right.endpoint, { ...device, path: "/default" });
+  assert.equal(useTransferStore.getState().right.error, null);
   assert.equal(useTransferStore.getState().directories.devices.ssh, "/default");
 });
 
@@ -421,15 +424,15 @@ for (const transport of ["ssh", "wsl"] as const) {
     useAppStore.setState({ devices: [{ ...emptyDevice(), id: transport, transport, workspace_root: "~/workspaces" }] });
     t.mock.method(transferApi, "list", async (endpoint) => directory(endpoint.type === "device" && endpoint.path === "~/workspaces"
       ? { ...endpoint, path: "/home/dev/workspaces" } : endpoint));
-    await useTransferStore.getState().browse("local", local, ["a.bin"]);
-    const localBrowser = useTransferStore.getState().local;
-    await useTransferStore.getState().browse("device", { ...device, device_id: transport, path: "/remembered/nested" }, ["a.bin"]);
-    await useTransferStore.getState().resetDeviceRoot(transport);
-    assert.deepEqual(useTransferStore.getState().device.directory?.endpoint, { ...device, device_id: transport, path: "/home/dev/workspaces" });
-    assert.deepEqual(useTransferStore.getState().device.selected, []);
+    await useTransferStore.getState().browse("left", local, ["a.bin"]);
+    const localBrowser = useTransferStore.getState().left;
+    await useTransferStore.getState().browse("right", { ...device, device_id: transport, path: "/remembered/nested" }, ["a.bin"]);
+    await useTransferStore.getState().resetDeviceRoot("right", transport);
+    assert.deepEqual(useTransferStore.getState().right.directory?.endpoint, { ...device, device_id: transport, path: "/home/dev/workspaces" });
+    assert.deepEqual(useTransferStore.getState().right.selected, []);
     assert.equal(useTransferStore.getState().directories.devices[transport], "/home/dev/workspaces");
     assert.equal(useTransferStore.getState().options.device_id, transport);
-    assert.equal(useTransferStore.getState().local, localBrowser);
+    assert.equal(useTransferStore.getState().left, localBrowser);
   });
 }
 
@@ -439,17 +442,17 @@ test("root reset respects busy browsers and unavailable devices, and recovers fr
     { ...emptyDevice(), id: "serial", transport: "serial" }] });
   const list = t.mock.method(transferApi, "list", async (endpoint) => directory(endpoint));
   useTransferStore.setState({ deviceMutating: true });
-  await useTransferStore.getState().resetDeviceRoot("ssh");
-  useTransferStore.setState({ deviceMutating: false, device: { ...initial.device, loading: true } });
-  await useTransferStore.getState().resetDeviceRoot("ssh");
-  useTransferStore.setState({ device: initial.device });
-  await useTransferStore.getState().resetDeviceRoot("missing");
-  await useTransferStore.getState().resetDeviceRoot("serial");
+  await useTransferStore.getState().resetDeviceRoot("right", "ssh");
+  useTransferStore.setState({ deviceMutating: false, right: { ...initial.right, loading: true } });
+  await useTransferStore.getState().resetDeviceRoot("right", "ssh");
+  useTransferStore.setState({ right: initial.right });
+  await useTransferStore.getState().resetDeviceRoot("right", "missing");
+  await useTransferStore.getState().resetDeviceRoot("right", "serial");
   assert.equal(list.mock.callCount(), 0);
-  useTransferStore.setState({ device: { ...initial.device, endpoint: device, error: "not found" } });
-  await useTransferStore.getState().resetDeviceRoot("ssh");
-  assert.equal(useTransferStore.getState().device.error, null);
-  assert.deepEqual(useTransferStore.getState().device.directory?.endpoint, { ...device, path: "/root" });
+  useTransferStore.setState({ right: { ...initial.right, endpoint: device, error: "not found" } });
+  await useTransferStore.getState().resetDeviceRoot("right", "ssh");
+  assert.equal(useTransferStore.getState().right.error, null);
+  assert.deepEqual(useTransferStore.getState().right.directory?.endpoint, { ...device, path: "/root" });
 });
 
 test("corrupt or incomplete directory preferences are read defensively", (t) => {
@@ -464,30 +467,71 @@ test("corrupt or incomplete directory preferences are read defensively", (t) => 
 test("planning freezes endpoints while browsing moves elsewhere", async (t) => {
   reset(t);
   t.mock.method(transferApi, "list", async (endpoint) => directory(endpoint));
-  await useTransferStore.getState().browse("local", local, ["a.bin"]);
-  await useTransferStore.getState().browse("device", device);
+  await useTransferStore.getState().browse("left", local, ["a.bin"]);
+  await useTransferStore.getState().browse("right", device);
   let captured: typeof plan.request | undefined;
   let finish!: (result: TransferPlan) => void;
   t.mock.method(transferApi, "plan", (request) => { captured = request; return new Promise<TransferPlan>((resolve) => { finish = resolve; }); });
-  const pending = useTransferStore.getState().prepare("local", true);
-  await useTransferStore.getState().browse("device", { ...device, path: "/other" });
+  const pending = useTransferStore.getState().prepare("left", true);
+  await useTransferStore.getState().browse("right", { ...device, path: "/other" });
   finish(plan); await pending;
   assert.deepEqual(captured?.target, device); assert.equal(captured?.exclude_project_files, true);
   assert.deepEqual(useTransferStore.getState().plan?.request.target, device);
 });
 
+test("both panes can select devices, restore their directories and plan transfers in either direction", async (t) => {
+  reset(t);
+  memoryStorage(t);
+  const peer: WorkspaceRef = { type: "device", device_id: "wsl", path: "/incoming" };
+  const devices = [
+    { ...emptyDevice(), id: "ssh", revision: "ssh-1", workspace_root: device.path },
+    { ...emptyDevice(), id: "wsl", revision: "wsl-1", transport: "wsl" as const, workspace_root: peer.path },
+  ];
+  useAppStore.setState({ devices });
+  t.mock.method(transferApi, "list", async (endpoint) => directory(endpoint));
+  await useTransferStore.getState().chooseLocation("left", device);
+  await useTransferStore.getState().chooseLocation("right", peer);
+  const { options } = useTransferStore.getState();
+  assert.equal(options.left_device_id, "ssh");
+  assert.equal(options.device_id, "wsl");
+  useTransferStore.setState({ ...initial, options, directories: loadTransferDirectories() });
+  useTransferStore.getState().restore();
+  await Promise.resolve();
+
+  const scan = t.mock.method(transferApi, "plan", async (request) => ({ ...plan, request }));
+  await useTransferStore.getState().prepare("left", true, ["a.bin"]);
+  assert.deepEqual(scan.mock.calls[0].arguments[0], {
+    source: device, target: peer, paths: ["a.bin"], exclude_project_files: true, protected_paths: [],
+  });
+  useTransferStore.setState({ plan: null });
+  await useTransferStore.getState().prepare("right", false, [".env"]);
+  assert.deepEqual(scan.mock.calls[1].arguments[0], {
+    source: peer, target: device, paths: [".env"], exclude_project_files: false, protected_paths: [],
+  });
+
+  useTransferStore.setState({ plan: null });
+  useAppStore.setState({ devices: [devices[0], { ...devices[1], revision: "wsl-2" }] });
+  await useTransferStore.getState().prepare("left", false, ["a.bin"]);
+  assert.match(useTransferStore.getState().error!, /设备或目录已变化/);
+  assert.equal(scan.mock.callCount(), 2);
+  await useTransferStore.getState().browse("right", device);
+  await useTransferStore.getState().prepare("left", false, ["a.bin"]);
+  assert.equal(useTransferStore.getState().error, i18n.t("transfer.distinctLocations"));
+  assert.equal(scan.mock.callCount(), 2);
+});
+
 test("row transfer uses just the clicked entry and preserves the batch selection", async (t) => {
   reset(t);
   t.mock.method(transferApi, "list", async (endpoint) => directory(endpoint));
-  await useTransferStore.getState().browse("local", local, ["a.bin", ".env"]);
-  await useTransferStore.getState().browse("device", device);
+  await useTransferStore.getState().browse("left", local, ["a.bin", ".env"]);
+  await useTransferStore.getState().browse("right", device);
   const scan = t.mock.method(transferApi, "plan", async (request) => ({ ...plan, request }));
-  await useTransferStore.getState().prepare("local", true, [".env"]);
+  await useTransferStore.getState().prepare("left", true, [".env"]);
   assert.deepEqual(scan.mock.calls[0].arguments[0].paths, [".env"]);
   assert.equal(scan.mock.calls[0].arguments[0].exclude_project_files, true);
-  assert.deepEqual(useTransferStore.getState().local.selected, ["a.bin", ".env"]);
+  assert.deepEqual(useTransferStore.getState().left.selected, ["a.bin", ".env"]);
   useTransferStore.setState({ plan: null });
-  await useTransferStore.getState().prepare("local", false);
+  await useTransferStore.getState().prepare("left", false);
   assert.deepEqual(scan.mock.calls[1].arguments[0].paths, ["a.bin", ".env"]);
 });
 
@@ -495,19 +539,19 @@ test("a row transfer checks only its own unsaved source and freezes paths before
   reset(t);
   useAppStore.setState({ workspace: local, openTabs: [{ name: "a.bin", fileContent: "dirty", savedContent: "old", revision: "r", generation: 1, language: "text", eol: "lf", bom: false, conflict: false }] });
   t.mock.method(transferApi, "list", async (endpoint) => directory(endpoint));
-  await useTransferStore.getState().browse("local", local, ["a.bin"]);
-  await useTransferStore.getState().browse("device", device);
+  await useTransferStore.getState().browse("left", local, ["a.bin"]);
+  await useTransferStore.getState().browse("right", device);
   let confirm!: (proceed: boolean) => void;
   const guard = t.mock.method(useAppStore.getState(), "confirmAllUnsaved", () => new Promise<boolean>((resolve) => { confirm = resolve; }));
   const scan = t.mock.method(transferApi, "plan", async (request) => ({ ...plan, request }));
-  await useTransferStore.getState().prepare("local", false, [".env"]);
+  await useTransferStore.getState().prepare("left", false, [".env"]);
   assert.equal(guard.mock.callCount(), 0);
   useTransferStore.setState({ plan: null });
   const paths = ["a.bin"];
-  const pending = useTransferStore.getState().prepare("local", false, paths);
+  const pending = useTransferStore.getState().prepare("left", false, paths);
   paths[0] = ".env";
-  await useTransferStore.getState().browse("local", { type: "local", dir: "C:\\other" });
-  await useTransferStore.getState().browse("device", { ...device, path: "/other" });
+  await useTransferStore.getState().browse("left", { type: "local", dir: "C:\\other" });
+  await useTransferStore.getState().browse("right", { ...device, path: "/other" });
   confirm(true); await pending;
   assert.equal(guard.mock.callCount(), 1);
   assert.deepEqual(scan.mock.calls[1].arguments[0].paths, ["a.bin"]);
@@ -517,10 +561,10 @@ test("a row transfer checks only its own unsaved source and freezes paths before
 
 test("row and batch transfer cannot use a destination while it is being reloaded", async (t) => {
   reset(t);
-  useTransferStore.setState({ local: { ...initial.local, directory: directory(local), selected: ["a.bin"] }, device: { ...initial.device, directory: directory(device), loading: true } });
+  useTransferStore.setState({ left: { ...initial.left, directory: directory(local), selected: ["a.bin"] }, right: { ...initial.right, directory: directory(device), loading: true } });
   const scan = t.mock.method(transferApi, "plan", async () => plan);
-  await useTransferStore.getState().prepare("local", false, ["a.bin"]);
-  await useTransferStore.getState().prepare("local", false);
+  await useTransferStore.getState().prepare("left", false, ["a.bin"]);
+  await useTransferStore.getState().prepare("left", false);
   assert.equal(scan.mock.callCount(), 0);
   assert.equal(useTransferStore.getState().planning, false);
 });
@@ -529,10 +573,10 @@ test("unsaved source cancellation never queues a disk copy", async (t) => {
   reset(t);
   useAppStore.setState({ workspace: local, openTabs: [{ name: "a.bin", fileContent: "dirty", savedContent: "old", revision: "r", generation: 1, language: "text", eol: "lf", bom: false, conflict: false }] });
   t.mock.method(transferApi, "list", async (endpoint) => directory(endpoint));
-  await useTransferStore.getState().browse("local", local, ["a.bin"]); await useTransferStore.getState().browse("device", device);
+  await useTransferStore.getState().browse("left", local, ["a.bin"]); await useTransferStore.getState().browse("right", device);
   const confirm = t.mock.method(useAppStore.getState(), "confirmAllUnsaved", async () => false);
   const scan = t.mock.method(transferApi, "plan", async () => plan);
-  await useTransferStore.getState().prepare("local", false);
+  await useTransferStore.getState().prepare("left", false);
   assert.equal(confirm.mock.callCount(), 1); assert.equal(scan.mock.callCount(), 0);
   assert.equal(useTransferStore.getState().planning, false);
 });
@@ -541,9 +585,9 @@ test("open target tabs are supplied to backend overwrite protection", async (t) 
   reset(t);
   useAppStore.setState({ workspace: device, openTabs: [{ name: "a.bin", fileContent: "clean", savedContent: "clean", revision: "r", generation: 1, language: "text", eol: "lf", bom: false, conflict: false }] });
   t.mock.method(transferApi, "list", async (endpoint) => directory(endpoint));
-  await useTransferStore.getState().browse("local", local, ["a.bin"]); await useTransferStore.getState().browse("device", device);
+  await useTransferStore.getState().browse("left", local, ["a.bin"]); await useTransferStore.getState().browse("right", device);
   const scan = t.mock.method(transferApi, "plan", async () => plan);
-  await useTransferStore.getState().prepare("local", false);
+  await useTransferStore.getState().prepare("left", false);
   assert.deepEqual(scan.mock.calls[0].arguments[0].protected_paths, ["a.bin"]);
 });
 
@@ -563,7 +607,7 @@ test("completion preserves newly dirty target content and marks an external conf
 
 test("a transfer completed before its first snapshot still refreshes its destination", async (t) => {
   reset(t);
-  useTransferStore.setState({ device: { ...initial.device, endpoint: device, directory: directory(device) } });
+  useTransferStore.setState({ right: { ...initial.right, endpoint: device, directory: directory(device) } });
   useTransferStore.getState().register("task");
   t.mock.method(transferApi, "snapshot", async () => [{ ...task("completed"), sequence: 2 }]);
   const reload = t.mock.method(transferApi, "list", async (endpoint) => directory(endpoint));
@@ -695,7 +739,7 @@ test("panel shows independent browsers and explicit partial results", (t) => {
   t.mock.method(React, "useSyncExternalStore", (_subscribe, getSnapshot) => getSnapshot());
   const ssh = { id: "ssh", name: "wsl", is_default: false, transport: "ssh" as const, host: "192.168.1.32", port: 22, username: "user", auth: { type: "key" as const, key_path: null }, workspace_root: "/data" };
   useAppStore.setState({ devices: [ssh, { ...ssh, id: "wsl", name: "wsl-u2404", transport: "wsl", wsl: { distribution: "Ubuntu-24.04", user: "" } }] });
-  useTransferStore.setState({ local: { ...initial.local, endpoint: local, directory: directory(local) }, device: { ...initial.device, endpoint: device, directory: directory(device) }, tasks: [{ ...task("partial"), failed: 1 }] });
+  useTransferStore.setState({ left: { ...initial.left, endpoint: local, directory: directory(local) }, right: { ...initial.right, endpoint: device, directory: directory(device) }, tasks: [{ ...task("partial"), failed: 1 }] });
   const markup = renderToStaticMarkup(React.createElement(FileTransferPanel, { visible: true, collapsed: false, onToggleCollapse: () => {} }));
   assert.ok(markup.includes("将 a.bin 上传到")); assert.ok(markup.includes("将 a.bin 下载到"));
   assert.ok(markup.includes("transfer-entry-action")); assert.ok(!markup.includes("目标："));
@@ -712,20 +756,20 @@ test("panel shows independent browsers and explicit partial results", (t) => {
 test("browser loading, failure and empty directory states remain distinct", (t) => {
   reset(t);
   t.mock.method(React, "useSyncExternalStore", (_subscribe, getSnapshot) => getSnapshot());
-  useTransferStore.setState({ local: { ...initial.local, endpoint: local, directory: directory(local) },
-    device: { ...initial.device, endpoint: device, error: "Permission denied" } });
+  useTransferStore.setState({ left: { ...initial.left, endpoint: local, directory: directory(local) },
+    right: { ...initial.right, endpoint: device, error: "Permission denied" } });
   const render = () => renderToStaticMarkup(React.createElement(FileTransferPanel, { visible: true, collapsed: false, onToggleCollapse: () => {} }));
   const failed = render();
   assert.ok(failed.includes(i18n.t("transfer.readFailed")));
   assert.ok(failed.includes("Permission denied"));
   assert.match(failed, />重试<\/button>/);
   assert.ok(!failed.includes(i18n.t("transfer.chooseDirectory")));
-  useTransferStore.setState({ device: { ...initial.device, endpoint: device, loading: true } });
+  useTransferStore.setState({ right: { ...initial.right, endpoint: device, loading: true } });
   const loading = render();
   assert.ok(loading.includes(i18n.t("transfer.loading")));
   assert.ok(!loading.includes(i18n.t("transfer.chooseDirectory")));
   assert.ok(!loading.includes(i18n.t("transfer.readFailed")));
-  useTransferStore.setState({ device: { ...initial.device, endpoint: device, directory: { ...directory(device), entries: [] } } });
+  useTransferStore.setState({ right: { ...initial.right, endpoint: device, directory: { ...directory(device), entries: [] } } });
   const empty = render();
   assert.ok(empty.includes(i18n.t("transfer.emptyDirectory")));
   assert.ok(!empty.includes(i18n.t("transfer.chooseDirectory")));
@@ -734,7 +778,7 @@ test("browser loading, failure and empty directory states remain distinct", (t) 
 test("batch actions appear in each selected browser and render in both languages", async (t) => {
   reset(t);
   t.mock.method(React, "useSyncExternalStore", (_subscribe, getSnapshot) => getSnapshot());
-  useTransferStore.setState({ local: { ...initial.local, endpoint: local, directory: directory(local), selected: ["a.bin", ".env"] }, device: { ...initial.device, endpoint: device, directory: directory(device), selected: ["a.bin"] } });
+  useTransferStore.setState({ left: { ...initial.left, endpoint: local, directory: directory(local), selected: ["a.bin", ".env"] }, right: { ...initial.right, endpoint: device, directory: directory(device), selected: ["a.bin"] } });
   const panel = React.createElement(FileTransferPanel, { visible: true, collapsed: false, onToggleCollapse: () => {} });
   const zh = renderToStaticMarkup(panel);
   assert.ok(zh.includes("上传所选（2）")); assert.ok(zh.includes("下载所选（1）"));

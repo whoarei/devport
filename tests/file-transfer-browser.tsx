@@ -38,7 +38,7 @@ api.deleteWorkspaceEntry = async (endpoint, name) => {
   for (const path of [...files.keys()]) if (path === target || path.startsWith(`${target}/`)) files.delete(path);
 };
 useAppStore.setState({ devices: [{ ...emptyDevice(), id: "fixture", name: "模拟 SSH 设备", revision: "1", workspace_root: "/data" }], environmentReady: true });
-await useTransferStore.getState().browse("local", { type: "local", dir: "C:\\data" });
-await useTransferStore.getState().browse("device", { type: "device", device_id: "fixture", path: "/data" });
+await useTransferStore.getState().browse("left", { type: "local", dir: "C:\\data" });
+await useTransferStore.getState().browse("right", { type: "device", device_id: "fixture", path: "/data" });
 document.addEventListener("contextmenu", (event) => event.preventDefault(), true);
 createRoot(document.getElementById("root")!).render(<React.StrictMode><div style={{ height: "100vh" }}><FileTransferPanel visible collapsed={false} onToggleCollapse={() => {}} /></div></React.StrictMode>);

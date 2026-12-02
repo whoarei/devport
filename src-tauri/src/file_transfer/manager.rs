@@ -346,20 +346,40 @@ fn same_device(a: &Option<DeviceProfile>, b: &Option<DeviceProfile>) -> bool {
     serde_json::to_vec(a).ok() == serde_json::to_vec(b).ok()
 }
 fn direction(request: &Request) -> Result<()> {
-    if matches!(
-        (&request.source, &request.target),
+    match (&request.source, &request.target) {
         (WorkspaceRef::Local { .. }, WorkspaceRef::Device { .. })
-            | (WorkspaceRef::Device { .. }, WorkspaceRef::Local { .. })
-    ) {
-        Ok(())
-    } else {
-        Err(error(
+        | (WorkspaceRef::Device { .. }, WorkspaceRef::Local { .. }) => Ok(()),
+        (
+            WorkspaceRef::Device {
+                device_id: source, ..
+            },
+            WorkspaceRef::Device {
+                device_id: target, ..
+            },
+        ) if source != target => Ok(()),
+        _ => Err(error(
             "unsupported",
-            "Choose one local directory and one SSH/WSL directory",
-        ))
+            "Choose two different SSH/WSL devices or one local and one SSH/WSL directory",
+        )),
     }
 }
+
+fn check_overlap(source: &Path, target: &Path) -> Result<()> {
+    if source.starts_with(target) || target.starts_with(source) {
+        return Err(error(
+            "path",
+            "Source and target overlap or refer to the same filesystem directory",
+        ));
+    }
+    Ok(())
+}
+
 fn check_alias(source: &Host, target: &Host) -> Result<()> {
+    if let (Host::Ssh(source), Host::Ssh(target)) = (source, target) {
+        if source.connection().peer_addr == target.connection().peer_addr {
+            return check_overlap(Path::new(&source.root), Path::new(&target.root));
+        }
+    }
     if source.alias_unknown() || target.alias_unknown() {
         return Err(error(
             "path",
@@ -379,12 +399,7 @@ fn check_alias(source: &Host, target: &Host) -> Result<()> {
             };
             (normalize(&a), normalize(&b))
         };
-        if a.starts_with(&b) || b.starts_with(&a) {
-            return Err(error(
-                "path",
-                "Source and target overlap or refer to the same filesystem directory",
-            ));
-        }
+        return check_overlap(&a, &b);
     }
     Ok(())
 }
@@ -963,19 +978,22 @@ impl TransferManager {
         }
         let id = uuid::Uuid::new_v4().to_string();
         let cancel = Arc::new(Cancel::new());
-        let device_id = plan
-            .request
-            .source
-            .device_ref()
-            .or_else(|| plan.request.target.device_ref())
-            .unwrap()
-            .0
-            .to_string();
-        let device_slot = inner
-            .devices
-            .entry(device_id)
-            .or_insert_with(|| Arc::new(Semaphore::new(1)))
-            .clone();
+        let mut device_ids = [&plan.request.source, &plan.request.target]
+            .into_iter()
+            .filter_map(|endpoint| endpoint.device_ref().map(|(id, _)| id))
+            .collect::<Vec<_>>();
+        // Opposite-direction transfers acquire shared devices in the same order.
+        device_ids.sort_unstable();
+        let device_slots = device_ids
+            .into_iter()
+            .map(|id| {
+                inner
+                    .devices
+                    .entry(id.to_owned())
+                    .or_insert_with(|| Arc::new(Semaphore::new(1)))
+                    .clone()
+            })
+            .collect();
         let task = Task {
             id: id.clone(),
             retry_of: sealed.retry_source.as_ref().map(|(id, _)| id.clone()),
@@ -1028,7 +1046,7 @@ impl TransferManager {
                     sealed.source_device,
                     sealed.target_device,
                     &cancel,
-                    device_slot,
+                    device_slots,
                 )
                 .await;
             let _ = manager.change(&task.id, true, |t| {
@@ -1162,10 +1180,17 @@ impl TransferManager {
         source_device: Option<DeviceProfile>,
         target_device: Option<DeviceProfile>,
         cancel: &Cancel,
-        device_slot: Arc<Semaphore>,
+        device_slots: Vec<Arc<Semaphore>>,
     ) -> Result<()> {
-        cancel.check()?;
-        let _device = tokio::select! { permit = device_slot.acquire() => permit.map_err(|_| error("io", "Device queue closed"))?, _ = cancel.notify.notified() => return Err(error("canceled", "Transfer canceled")) };
+        let mut _devices = Vec::with_capacity(device_slots.len());
+        for slot in device_slots {
+            cancel.check()?;
+            let permit = tokio::select! {
+                permit = slot.acquire_owned() => permit.map_err(|_| error("io", "Device queue closed"))?,
+                _ = cancel.notify.notified() => return Err(error("canceled", "Transfer canceled")),
+            };
+            _devices.push(permit);
+        }
         let _global = tokio::select! { permit = self.slots.acquire() => permit.map_err(|_| error("io", "Transfer queue closed"))?, _ = cancel.notify.notified() => return Err(error("canceled", "Transfer canceled")) };
         cancel.check()?;
         // Queued transfers never silently use edited/replaced device configurations.
