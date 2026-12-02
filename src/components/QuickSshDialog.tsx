@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { errorMessage, type AuthMethod, type HostKeyChange } from "../api";
-import { activateQuickSsh, closeQuickSsh, connectQuickSsh, useQuickSshStore } from "../quickSsh";
+import { activateQuickSsh, closeQuickSsh, connectQuickSsh, useQuickSshStore, type QuickSshRequest } from "../quickSsh";
 import { useAppStore } from "../store";
 import { SshHostKeyDialog, type HostKeyPrompt } from "./SshHostKeyDialog";
 import "./QuickSshDialog.css";
@@ -9,18 +9,18 @@ import "./QuickSshDialog.css";
 type AuthChoice = "key" | "customKey" | "password";
 
 export function QuickSshDialog() {
-  const initialAddress = useQuickSshStore((state) => state.initialAddress);
-  return initialAddress === null ? null : <QuickSshForm initialAddress={initialAddress} />;
+  const request = useQuickSshStore((state) => state.request);
+  return request ? <QuickSshForm request={request} /> : null;
 }
 
-function QuickSshForm({ initialAddress }: { initialAddress: string }) {
+function QuickSshForm({ request }: { request: QuickSshRequest }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   const addressInput = useRef<HTMLInputElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
   const response = useRef<((confirmed: boolean) => void) | null>(null);
   const locked = useRef(false);
-  const [address, setAddress] = useState(initialAddress);
+  const [address, setAddress] = useState(request.initialAddress);
   const [method, setMethod] = useState<AuthChoice>("key");
   const [password, setPassword] = useState("");
   const [keyPath, setKeyPath] = useState("");
@@ -48,7 +48,7 @@ function QuickSshForm({ initialAddress }: { initialAddress: string }) {
       const auth: AuthMethod = method === "password" ? { type: "password", password }
         : { type: "key", key_path: method === "customKey" ? keyPath.trim() : null };
       const device = await connectQuickSsh(address, auth, confirm);
-      if (device) { setPassword(""); activateQuickSsh(device); }
+      if (device) { setPassword(""); activateQuickSsh(device, request); }
     } catch (error) {
       if (typeof error === "object" && error !== null && "code" in error && error.code === "ssh_auth_failed") {
         setMethod("password"); setError(t("quickSsh.authFailed"));

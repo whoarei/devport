@@ -51,7 +51,7 @@ export function ConsolePanel({ visible, collapsed, onToggleCollapse }: {
   }, [visible, deviceMenuDisabled]);
 
   const open = (deviceId: string) => {
-    const device = devices.find((d) => d.id === deviceId);
+    const device = useAppStore.getState().devices.find((d) => d.id === deviceId);
     if (!device) return;
     keyboardTabFocus.current = false;
     setError("");

@@ -16,12 +16,18 @@ export function recentSshAddresses(): string[] {
   } catch { return []; }
 }
 
-export const useQuickSshStore = create<{ initialAddress: string | null; recentAddresses: string[] }>(() => ({
-  initialAddress: null,
+export type QuickSshRequest = {
+  initialAddress: string;
+  onConnected: (device: DeviceProfile) => void;
+};
+
+export const useQuickSshStore = create<{ request: QuickSshRequest | null; recentAddresses: string[] }>(() => ({
+  request: null,
   recentAddresses: recentSshAddresses(),
 }));
-export const openQuickSsh = (address = "") => useQuickSshStore.setState({ initialAddress: address });
-export const closeQuickSsh = () => useQuickSshStore.setState({ initialAddress: null });
+export const openQuickSsh = (onConnected: QuickSshRequest["onConnected"], initialAddress = "") =>
+  useQuickSshStore.setState({ request: { initialAddress, onConnected } });
+export const closeQuickSsh = () => useQuickSshStore.setState({ request: null });
 
 /** Build history from the validated profile; never store the input or credentials. */
 export function rememberSshAddress(device: DeviceProfile): void {
@@ -48,15 +54,24 @@ export async function connectQuickSsh(
   }
 }
 
-export function activateQuickSsh(device: DeviceProfile): void {
-  const state = useAppStore.getState();
-  state.setDevices([...state.devices.filter((item) => item.id !== device.id), device]);
-  state.selectDevice(device.id);
-  state.setLayout({ sidebarVisible: true,
-    panelVisible: { ...state.layout.panelVisible, deviceWorkspace: true, console: true },
-    panelCollapsed: { ...state.layout.panelCollapsed, deviceWorkspace: false, console: false } });
+export function activateQuickSsh(device: DeviceProfile, request: QuickSshRequest): void {
+  const { devices, setDevices } = useAppStore.getState();
+  setDevices([...devices.filter((item) => item.id !== device.id), device], { preserveSelection: true });
   rememberSshAddress(device);
   closeQuickSsh();
-  void useTerminalStore.getState().open(device.id, device.name)
-    .catch((error) => useAppStore.setState({ editorError: errorMessage(error) }));
+  request.onConnected(device);
+}
+
+export function openQuickSshWorkspace(): void {
+  openQuickSsh((device) => {
+    const { selectDevice, setLayout, layout } = useAppStore.getState();
+    selectDevice(device.id);
+    setLayout({
+      sidebarVisible: true,
+      panelVisible: { ...layout.panelVisible, deviceWorkspace: true, console: true },
+      panelCollapsed: { ...layout.panelCollapsed, deviceWorkspace: false, console: false },
+    });
+    void useTerminalStore.getState().open(device.id, device.name)
+      .catch((error) => useAppStore.setState({ editorError: errorMessage(error) }));
+  });
 }

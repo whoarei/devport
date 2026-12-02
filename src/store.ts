@@ -65,7 +65,7 @@ interface AppState {
   resetLayout: () => void;
 
   loadDevices: () => Promise<void>;
-  setDevices: (devices: DeviceProfile[]) => void;
+  setDevices: (devices: DeviceProfile[], options?: { preserveSelection?: boolean }) => void;
   selectDevice: (id: string | null) => void;
   openDeviceManager: () => void;
   closeDeviceManager: () => void;
@@ -111,10 +111,11 @@ export const getWorkspaceGeneration = () => workspaceSequence;
 /** Session-only preset context. Never reconstructed from the old run history. */
 export const presetRunSessions = new Map<string, RunRequest>();
 
-/** Preserve an explicit current choice; otherwise prefer the configured default. */
+/** Keep a valid current choice, then prefer the configured default or the first saved device. */
 export function selectedDeviceAfterLoad(devices: DeviceProfile[], current: string | null): string | null {
   if (current && devices.some((device) => device.id === current)) return current;
-  return devices.find((device) => device.is_default)?.id ?? devices[0]?.id ?? null;
+  const saved = devices.filter((device) => !device.temporary);
+  return saved.find((device) => device.is_default)?.id ?? saved[0]?.id ?? null;
 }
 
 /** 工作区变更（新建 / 重命名 / 删除）的前置检查，返回可见提示或 null */
@@ -263,11 +264,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const devices = await api.listDevices();
     if (epoch === deviceListEpoch) get().setDevices(devices);
   },
-  setDevices: (devices) => {
+  setDevices: (devices, { preserveSelection = false } = {}) => {
     ++deviceListEpoch;
     set((s) => ({
       devices,
-      selectedDeviceId: selectedDeviceAfterLoad(devices, s.selectedDeviceId),
+      selectedDeviceId: preserveSelection ? s.selectedDeviceId : selectedDeviceAfterLoad(devices, s.selectedDeviceId),
     }));
   },
 

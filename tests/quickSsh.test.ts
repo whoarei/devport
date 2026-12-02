@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { api, deviceWorkspace, localWorkspace } from "../src/api";
 import { emptyDevice } from "../src/components/DeviceEditor";
-import { activateQuickSsh, closeQuickSsh, connectQuickSsh, openQuickSsh, recentSshAddresses, rememberSshAddress, useQuickSshStore } from "../src/quickSsh";
+import { activateQuickSsh, closeQuickSsh, connectQuickSsh, openQuickSsh, openQuickSshWorkspace, recentSshAddresses, rememberSshAddress, useQuickSshStore } from "../src/quickSsh";
 import { useAppStore } from "../src/store";
 import { useTerminalStore } from "../src/terminalStore";
+import { useWorkspaceRunStore } from "../src/workspaceRunStore";
 import { saveTemporaryDevice } from "../src/deviceActions";
 import { emptyEnvironment, persistentEnvironment } from "../src/environmentState";
 import { editorFileKey } from "../src/editorSources";
@@ -23,8 +24,14 @@ function reset(t: test.TestContext) {
     if (original) Object.defineProperty(globalThis, "localStorage", original); else Reflect.deleteProperty(globalThis, "localStorage");
   });
   useAppStore.setState({ devices: [], selectedDeviceId: null, openTabs: [], recentWorkspaces: [], workspace: null });
-  useQuickSshStore.setState({ initialAddress: null, recentAddresses: [] });
+  useQuickSshStore.setState({ request: null, recentAddresses: [] });
   return storage;
+}
+
+function completeQuickSsh(device = temporary()) {
+  const { request } = useQuickSshStore.getState();
+  assert.ok(request);
+  activateQuickSsh(device, request);
 }
 
 test("quick SSH retries only explicitly approved host keys and cancellation creates no device", async (t) => {
@@ -53,13 +60,14 @@ test("authentication errors leave history and devices untouched", async (t) => {
   assert.equal(useAppStore.getState().devices.length, 0);
 });
 
-test("activation selects a temporary device, opens both panels and terminal, and stores addresses only", (t) => {
+test("device-menu quick SSH selects the device, opens both panels and terminal, and stores addresses only", (t) => {
   const storage = reset(t);
   const open = t.mock.method(useTerminalStore.getState(), "open", async () => {});
   useAppStore.setState((s) => ({ layout: { ...s.layout, sidebarVisible: false,
     panelVisible: { ...s.layout.panelVisible, console: false, deviceWorkspace: false },
     panelCollapsed: { ...s.layout.panelCollapsed, console: true, deviceWorkspace: true } } }));
-  activateQuickSsh(temporary());
+  openQuickSshWorkspace();
+  completeQuickSsh();
   const app = useAppStore.getState();
   assert.equal(app.selectedDeviceId, "temp-ssh-one"); assert.equal(app.devices[0].temporary, true);
   assert.equal(app.devices[0].is_default, false); assert.equal(app.layout.panelVisible.console, true);
@@ -70,6 +78,45 @@ test("activation selects a temporary device, opens both panels and terminal, and
   assert.ok(!JSON.stringify([...storage]).includes("do-not-write"));
   rememberSshAddress({ ...temporary(), username: "alice:password" });
   assert.deepEqual(recentSshAddresses(), ["alice@server:2222"]);
+});
+
+test("run-target quick SSH selects the verified device without opening a terminal", (t) => {
+  reset(t);
+  const run = useWorkspaceRunStore.getState();
+  t.after(() => useWorkspaceRunStore.setState(run, true));
+  const { layout } = useAppStore.getState();
+  const open = t.mock.method(useTerminalStore.getState(), "open", async () => {});
+  const device = temporary();
+
+  openQuickSsh((connected) => run.selectTarget(connected.id));
+  completeQuickSsh(device);
+
+  const app = useAppStore.getState();
+  assert.deepEqual(app.devices, [device]);
+  assert.equal(app.selectedDeviceId, device.id);
+  assert.equal(useWorkspaceRunStore.getState().preferences.target, device.id);
+  assert.equal(app.layout, layout);
+  assert.equal(open.mock.callCount(), 0);
+});
+
+test("terminal-only quick SSH can register the first device without selecting a run target, even after refresh", async (t) => {
+  reset(t);
+  const device = temporary();
+  const open = t.mock.method(useTerminalStore.getState(), "open", async () => {
+    assert.deepEqual(useAppStore.getState().devices, [device]);
+    assert.equal(useQuickSshStore.getState().request, null);
+  });
+
+  openQuickSsh((connected) => { void useTerminalStore.getState().open(connected.id, connected.name); });
+  completeQuickSsh(device);
+
+  assert.equal(useAppStore.getState().selectedDeviceId, null);
+  assert.equal(open.mock.callCount(), 1);
+  assert.deepEqual(open.mock.calls[0].arguments, [device.id, device.name]);
+
+  t.mock.method(api, "listDevices", async () => [device]);
+  await useAppStore.getState().loadDevices();
+  assert.equal(useAppStore.getState().selectedDeviceId, null);
 });
 
 test("recent SSH addresses are deduplicated, bounded, and can prefill a fresh connection", (t) => {
@@ -84,12 +131,13 @@ test("recent SSH addresses are deduplicated, bounded, and can prefill a fresh co
   assert.deepEqual(useQuickSshStore.getState().recentAddresses, expected);
   assert.deepEqual(recentSshAddresses(), expected);
 
-  openQuickSsh(expected[1]);
-  assert.equal(useQuickSshStore.getState().initialAddress, expected[1]);
+  const onConnected = () => {};
+  openQuickSsh(onConnected, expected[1]);
+  assert.deepEqual(useQuickSshStore.getState().request, { initialAddress: expected[1], onConnected });
   closeQuickSsh();
-  assert.equal(useQuickSshStore.getState().initialAddress, null);
-  openQuickSsh();
-  assert.equal(useQuickSshStore.getState().initialAddress, "");
+  assert.equal(useQuickSshStore.getState().request, null);
+  openQuickSsh(onConnected);
+  assert.deepEqual(useQuickSshStore.getState().request, { initialAddress: "", onConnected });
   assert.deepEqual(recentSshAddresses(), expected);
 });
 

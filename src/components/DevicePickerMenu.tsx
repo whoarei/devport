@@ -41,6 +41,7 @@ export function DevicePickerMenu({ position, devices, selectedDeviceId, onSelect
   const recent = useQuickSshStore((state) => state.recentAddresses);
   if (!position) return null;
 
+  const selectDevice = (device: DeviceProfile) => onSelectDevice(device.id);
   const names = deviceDisplayNames(devices);
   const entries: MenuEntry[] = devices.map((device) => {
     const label = names.get(device.id) ?? device.name;
@@ -49,12 +50,12 @@ export function DevicePickerMenu({ position, devices, selectedDeviceId, onSelect
       label,
       detail: connectionDetail(device, label, t) + flags,
       checked: selectedDeviceId === undefined ? undefined : device.id === selectedDeviceId,
-      onSelect: () => onSelectDevice(device.id),
+      onSelect: () => selectDevice(device),
     };
   });
   if (devices.length) entries.push("separator");
-  entries.push({ label: `${t("quickSsh.title")}…`, onSelect: openQuickSsh });
-  entries.push(...recent.map((address) => ({ label: address, onSelect: () => openQuickSsh(address) })));
+  entries.push({ label: `${t("quickSsh.title")}…`, onSelect: () => openQuickSsh(selectDevice) });
+  entries.push(...recent.map((address) => ({ label: address, onSelect: () => openQuickSsh(selectDevice, address) })));
 
   const label = t(selectedDeviceId === undefined ? "console.chooseTerminalDevice" : "run.selectDeviceAria");
   return createPortal(<ContextMenu menu={{ ...position, entries }} className="device-picker-menu" label={label} closeOnTab onClose={onClose} />, document.body);
