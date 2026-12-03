@@ -273,8 +273,8 @@ function Fixture() {
     return () => clearInterval(timer);
   }, []);
   return <div className="app">
-    <TitleBar closeReady uiZoom={100} onUiZoom={() => {}} onAbout={() => {}} onCheckUpdate={() => {}} />
-    <Workbench />
+    <TitleBar closeReady uiZoom={100} onUiZoom={() => {}} />
+    <Workbench onAbout={() => {}} onCheckUpdate={() => {}} />
     <DeviceManager /><QuickSshDialog /><WorkspaceRunDialogs /><RunHistoryDialogs /><UnsavedDialog /><WorkspaceTransferDialogs />
   </div>;
 }

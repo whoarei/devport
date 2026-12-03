@@ -4,6 +4,7 @@ import { api, deviceWorkspace, localWorkspace } from "../src/api";
 import { emptyDevice } from "../src/components/DeviceEditor";
 import { activateQuickSsh, closeQuickSsh, connectQuickSsh, openQuickSsh, openQuickSshWorkspace, recentSshAddresses, rememberSshAddress, useQuickSshStore } from "../src/quickSsh";
 import { useAppStore } from "../src/store";
+import { useCommandUiStore } from "../src/commandUiStore";
 import { useTerminalStore } from "../src/terminalStore";
 import { useWorkspaceRunStore } from "../src/workspaceRunStore";
 import { saveTemporaryDevice } from "../src/deviceActions";
@@ -60,14 +61,17 @@ test("authentication errors leave history and devices untouched", async (t) => {
   assert.equal(useAppStore.getState().devices.length, 0);
 });
 
-test("device-menu quick SSH selects the device, opens both panels and terminal, and stores addresses only", (t) => {
+test("device manager quick SSH returns to the workbench, opens both panels and terminal, and stores addresses only", (t) => {
   const storage = reset(t);
   const open = t.mock.method(useTerminalStore.getState(), "open", async () => {});
   useAppStore.setState((s) => ({ layout: { ...s.layout, sidebarVisible: false,
     panelVisible: { ...s.layout.panelVisible, console: false, deviceWorkspace: false },
     panelCollapsed: { ...s.layout.panelCollapsed, console: true, deviceWorkspace: true } } }));
+  useCommandUiStore.setState({ forwarding: true });
   openQuickSshWorkspace();
+  assert.equal(useCommandUiStore.getState().forwarding, true);
   completeQuickSsh();
+  assert.equal(useCommandUiStore.getState().forwarding, false);
   const app = useAppStore.getState();
   assert.equal(app.selectedDeviceId, "temp-ssh-one"); assert.equal(app.devices[0].temporary, true);
   assert.equal(app.devices[0].is_default, false); assert.equal(app.layout.panelVisible.console, true);

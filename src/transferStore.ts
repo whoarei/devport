@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { api, errorMessage, isRemoteWorkspaceHost, workspaceRefEquals, type WorkspaceRef } from "./api";
 import { dirtyTab, withTab } from "./editorDocument";
 import { useAppStore } from "./store";
+import { useCommandUiStore } from "./commandUiStore";
 import { loadTransferDirectories, rememberTransferDirectory, rememberedDeviceDirectory, type TransferDirectories } from "./transferDirectories";
 import { appendEndpoint, otherTransferSide, sameTransferFilename, sameTransferHost, transferActive, transferApi, TRANSFER_SIDES, workspaceTransferPath, type TransferDirectory, type TransferSummary, type TransferPlan, type TransferSide } from "./transferApi";
 import type { TransferOptions } from "./environmentState";
@@ -294,6 +295,7 @@ async function prepareTransfer(source: WorkspaceRef, target: WorkspaceRef, paths
 }
 
 export function revealTransferPanel() {
+  useCommandUiStore.setState({ forwarding: false });
   const state = useAppStore.getState();
   state.setLayout({ panelVisible: { ...state.layout.panelVisible, transfer: true }, panelCollapsed: { ...state.layout.panelCollapsed, transfer: false } });
 }

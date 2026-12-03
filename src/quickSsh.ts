@@ -3,6 +3,7 @@ import { api, errorMessage, type AuthMethod, type DeviceProfile, type HostKeyCha
 import { hostKeyChange } from "./deviceConnection";
 import { useAppStore } from "./store";
 import { useTerminalStore } from "./terminalStore";
+import { useCommandUiStore } from "./commandUiStore";
 
 const HISTORY_KEY = "devport.quick-ssh.recent.v1";
 const HISTORY_LIMIT = 10;
@@ -64,6 +65,7 @@ export function activateQuickSsh(device: DeviceProfile, request: QuickSshRequest
 
 export function openQuickSshWorkspace(): void {
   openQuickSsh((device) => {
+    useCommandUiStore.setState({ forwarding: false });
     const { selectDevice, setLayout, layout } = useAppStore.getState();
     selectDevice(device.id);
     setLayout({

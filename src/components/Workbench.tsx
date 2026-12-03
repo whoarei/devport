@@ -1,4 +1,4 @@
-import { Fragment, Suspense, useEffect, useState, type CSSProperties } from "react";
+import { Fragment, Suspense, useEffect, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { isRemoteWorkspaceHost } from "../api";
 import { useCommandUiStore } from "../commandUiStore";
@@ -8,23 +8,29 @@ import { PANEL_COMPONENTS } from "../panels/components";
 import { panelsInDock, type PanelId } from "../panels/registry";
 import { isExecutionRun } from "../runState";
 import { useAppStore } from "../store";
+import { useTransferStore } from "../transferStore";
 import { CenterDock } from "./CenterDock";
 import { Icon } from "./Icon";
 import { PortForwardingPage } from "./PortForwardingPage";
 import { SplitHandle } from "./SplitHandle";
+import { SettingsControl, type SettingsActions } from "./SettingsControl";
 
 const sidebarPanels = panelsInDock("sidebar");
 
-export function Workbench() {
+export function Workbench(settingsActions: SettingsActions) {
   const { t } = useTranslation();
-  const [forwarding, setForwarding] = useState(false);
-  useEffect(() => useCommandUiStore.subscribe(({ focus }) => { if (focus) setForwarding(false); }), []);
+  const forwarding = useCommandUiStore(state => state.forwarding);
+  const setForwarding = (visible: boolean) => useCommandUiStore.setState({ forwarding: visible, focus: null });
+  useEffect(() => useCommandUiStore.subscribe(({ forwarding, focus }) => {
+    if (forwarding && focus) useCommandUiStore.setState({ forwarding: false });
+  }), []);
   const layout = useAppStore((state) => state.layout);
   const setLayout = useAppStore((state) => state.setLayout);
   const hasRunHistory = useAppStore((state) => Object.values(state.runs).some(isExecutionRun));
   const hasDeviceWorkspace = useAppStore((state) => state.devices.some((device) => device.id === state.selectedDeviceId && isRemoteWorkspaceHost(device)));
   const availablePanels = sidebarPanels.filter(({ id }) => (id !== "history" || hasRunHistory) && (id !== "deviceWorkspace" || hasDeviceWorkspace));
   const visiblePanels = availablePanels.filter(({ id }) => layout.panelVisible[id]);
+  const transferActive = !forwarding && layout.panelVisible.transfer && !layout.panelCollapsed.transfer;
   const expandedPanels = visiblePanels.filter(({ id }) => !layout.panelCollapsed[id]);
 
   const sectionStyle = (id: PanelId): CSSProperties | undefined => {
@@ -81,18 +87,26 @@ export function Workbench() {
 
   return <div className="app-body">
     <nav className="activity-rail" aria-label={t("app.navigation")}>
-      {availablePanels.map(({ id, icon, titleKey }) => (
-        <button type="button" key={id} title={t(titleKey)} aria-label={t(titleKey)}
-          aria-pressed={!forwarding && layout.sidebarVisible && layout.panelVisible[id] && !layout.panelCollapsed[id]}
+      <div className="activity-panels">
+        {availablePanels.map(({ id, icon, titleKey }) => (
+          <button type="button" key={id} title={t(titleKey)} aria-label={t(titleKey)}
+            aria-pressed={!forwarding && layout.sidebarVisible && layout.panelVisible[id] && !layout.panelCollapsed[id]}
+            onMouseDown={preserveContentFocus} onClick={() => {
+              setForwarding(false);
+              if (!forwarding || !layout.sidebarVisible || !layout.panelVisible[id] || layout.panelCollapsed[id]) toggleSidebarPanel(id);
+            }}>{icon}</button>
+        ))}
+        <button type="button" title={t("transfer.title")} aria-label={t("transfer.title")} aria-pressed={transferActive}
           onMouseDown={preserveContentFocus} onClick={() => {
-            setForwarding(false);
-            if (!forwarding || !layout.sidebarVisible || !layout.panelVisible[id] || layout.panelCollapsed[id]) toggleSidebarPanel(id);
-          }}>{icon}</button>
-      ))}
-      <button type="button" title={t("portForwarding.title")} aria-label={t("portForwarding.title")}
-        aria-pressed={forwarding} aria-controls="port-forwarding-page" onClick={() => setForwarding(!forwarding)}><Icon name="portForward" /></button>
-      <button type="button" className="activity-devices" title={t("menu.manageDevices")} aria-label={t("menu.manageDevices")}
+            if (transferActive) preserveLayoutFocus(() => setLayout(panelVisibilityPatch(layout, "transfer", false)));
+            else useTransferStore.getState().seed();
+          }}><Icon name="transfer" /></button>
+        <button type="button" title={t("portForwarding.title")} aria-label={t("portForwarding.title")}
+          aria-pressed={forwarding} aria-controls="port-forwarding-page" onClick={() => setForwarding(!forwarding)}><Icon name="portForward" /></button>
+      </div>
+      <button type="button" title={t("menu.manageDevices")} aria-label={t("menu.manageDevices")}
         onClick={() => useAppStore.getState().openDeviceManager()}><Icon name="monitor" /></button>
+      <SettingsControl {...settingsActions} />
     </nav>
     <main className="app-main">
       <div className="workbench-docks" hidden={forwarding}>

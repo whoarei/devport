@@ -1,20 +1,8 @@
-.appearance-control { position: relative; z-index: 40; }
-
 .appearance-panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 12px 10px;
-  width: min(376px, calc(100cqi - 3 * var(--titlebar-button-width, 46px) - 12px));
-  padding: 12px;
-  color: var(--text-primary);
-  background: var(--surface-raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-dialog);
-  box-shadow: 0 10px 28px var(--shadow);
 }
 
 .appearance-modes {
@@ -70,7 +58,3 @@
 .appearance-panel .appearance-custom-selected:hover { background: var(--accent-solid-hover); }
 .appearance-panel input:focus-visible + span,
 .appearance-panel .appearance-custom:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
-
-@container titlebar (max-width: 400px) {
-  .appearance-mode .ui-icon { display: none; }
-}

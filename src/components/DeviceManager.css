@@ -11,6 +11,8 @@
 .ssh-host-key-dialog code { font-size: 12px; }
 .device-manager .device-dialog-header { padding: 14px 18px; gap: 10px; }
 .device-manager .device-dialog-header h2 { flex: 1; margin: 0; font-size: 17px; font-weight: 600; }
+.device-manager-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.device-manager .device-manager-tools select { width: 17ch; max-width: 100%; }
 .device-manager-body { display: grid; grid-template-columns: 202px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; flex: 1; min-height: 0; }
 .device-manager-sidebar { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; padding: 14px 10px 10px; background: var(--surface-panel, #1b1c21); border-right: 1px solid var(--border, #34363f); }
 .device-manager-add { width: 100%; flex-shrink: 0; }
@@ -83,6 +85,8 @@
   .device-dirty-label { display: none; }
 }
 @container device-manager (max-width: 520px) {
+  .device-manager .device-dialog-header { flex-wrap: wrap; }
+  .device-manager-tools { order: 1; flex-basis: 100%; }
   .device-manager-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: clamp(96px, 38%, 160px) minmax(0, 1fr) auto; }
   .device-manager-sidebar { border-right: 0; border-bottom: 1px solid var(--border, #34363f); gap: 8px; padding: 10px 12px; }
   .device-editor, .device-manager-empty-editor { grid-area: 2 / 1; }

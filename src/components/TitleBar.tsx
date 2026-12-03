@@ -10,7 +10,6 @@ import { startOneClickUpdate } from "../updateFlow";
 import { updateButtonLabel, type UpdateButtonPhase } from "../updateStatus";
 import { MenuBar } from "./MenuBar";
 import { EventCenter } from "./EventCenter";
-import { AppearanceControl } from "./AppearanceControl";
 import appIcon from "../../src-tauri/icons/18x18.png";
 import appIcon2x from "../../src-tauri/icons/36x36.png";
 import appIcon3x from "../../src-tauri/icons/54x54.png";
@@ -25,12 +24,10 @@ function reportWindowError(error: unknown) {
   useAppStore.setState({ editorError: i18n.t("app.windowError", { message: errorMessage(error) }) });
 }
 
-export function TitleBar({ closeReady, uiZoom, onUiZoom, onAbout, onCheckUpdate }: {
+export function TitleBar({ closeReady, uiZoom, onUiZoom }: {
   closeReady: boolean;
   uiZoom: number;
   onUiZoom: (action: UiZoomAction) => void;
-  onAbout: () => void;
-  onCheckUpdate: () => void;
 }) {
   const { t } = useTranslation();
   const workspace = useAppStore((state) => state.workspace);
@@ -83,7 +80,7 @@ export function TitleBar({ closeReady, uiZoom, onUiZoom, onAbout, onCheckUpdate 
       <div className="titlebar-brand" onMouseDown={preserveContentFocus}>
         <img className="titlebar-logo" src={appIcon} srcSet={`${appIcon2x} 2x, ${appIcon3x} 3x`} alt="" width="18" height="18" />
       </div>
-      <MenuBar uiZoom={uiZoom} onUiZoom={onUiZoom} onAbout={onAbout} onCheckUpdate={onCheckUpdate} />
+      <MenuBar uiZoom={uiZoom} onUiZoom={onUiZoom} />
       <div className="titlebar-drag" data-tauri-drag-region onMouseDown={preserveContentFocus}>
         <div className="titlebar-workspaces" data-tauri-drag-region>
           <div className="titlebar-workspace" data-tauri-drag-region title={label ? `${t("workspace.title")}: ${label}` : t("titlebar.noWorkspaceTitle")}>
@@ -114,7 +111,6 @@ export function TitleBar({ closeReady, uiZoom, onUiZoom, onAbout, onCheckUpdate 
           </button>
         )}
         <EventCenter />
-        <AppearanceControl />
         <button type="button" className="titlebar-button" aria-label={t("titlebar.minimize")} title={t("titlebar.minimize")} disabled={!desktop} onMouseDown={preserveContentFocus} onClick={() => windowAction("minimize")}>
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M1 6.5h10" stroke="currentColor" /></svg>
         </button>

@@ -88,7 +88,7 @@ useAppStore.setState({ devices: [...devices], selectedDeviceId: "existing" });
 function Fixture() {
   const savedDevices = useAppStore((state) => state.devices);
   return <><header className="titlebar" style={{ justifyContent: "space-between" }}>
-    <MenuBar uiZoom={100} onUiZoom={() => {}} onAbout={() => {}} onCheckUpdate={() => {}} />
+    <MenuBar uiZoom={100} onUiZoom={() => {}} />
     <div className="titlebar-controls"><EventCenter /></div>
   </header><main style={{ padding: 24 }}>
     <p>设备配置交互验收（模拟接口，不连接设备）</p>

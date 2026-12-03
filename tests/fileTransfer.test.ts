@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import i18n from "../src/i18n";
 import { api, type WorkspaceRef } from "../src/api";
 import { useAppStore } from "../src/store";
+import { useCommandUiStore } from "../src/commandUiStore";
 import { useTransferStore } from "../src/transferStore";
 import { appendEndpoint, sameTransferFilename, transferActive, transferApi, transferBytes, workspaceTransferPath, type TransferDirectory, type TransferPlan, type TransferSummary } from "../src/transferApi";
 import { FileTransferPanel } from "../src/components/FileTransferPanel";
@@ -264,8 +265,10 @@ test("workspace transfer establishes the explicit source before panel restoratio
     if (state.layout !== previous.layout) useTransferStore.getState().restore();
   });
   t.after(unsubscribe);
+  useCommandUiStore.setState({ forwarding: true });
   useTransferStore.getState().seed(local);
   await Promise.resolve();
+  assert.equal(useCommandUiStore.getState().forwarding, false);
   assert.deepEqual(list.mock.calls.map((call) => call.arguments[0]), [local]);
   assert.deepEqual(useTransferStore.getState().left.directory?.endpoint, local);
   assert.equal(useTransferStore.getState().directories.local, local.dir);

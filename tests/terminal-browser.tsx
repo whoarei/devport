@@ -7,7 +7,7 @@ import { useAppStore } from "../src/store";
 import { useTerminalStore } from "../src/terminalStore";
 import { TerminalPage } from "../src/components/TerminalPage";
 import { RunConsole } from "../src/components/RunConsole";
-import { MenuBar } from "../src/components/MenuBar";
+import { SettingsControl } from "../src/components/SettingsControl";
 import i18n from "../src/i18n";
 import "../src/styles.css";
 import "../src/theme.css";
@@ -86,7 +86,7 @@ function Fixture() {
   const entries = useInputLog(state => state.entries);
   const copied = useClipboardLog(state => state.copied);
   return <main style={{ height: "100vh", display: "flex", flexDirection: "column", padding: 16, gap: 12 }}>
-    <header className="titlebar"><MenuBar uiZoom={100} onUiZoom={() => {}} onAbout={() => {}} onCheckUpdate={() => {}} /></header>
+    <header><SettingsControl onAbout={() => {}} onCheckUpdate={() => {}} /></header>
     <header>终端选择与粘贴交互验收（模拟接口）</header>
     <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
       <input aria-label="粘贴样本文本" defaultValue="paste-check" onChange={event => { clipboardText = event.target.value; }} />

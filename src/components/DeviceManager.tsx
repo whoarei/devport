@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { errorMessage, type DeviceProfile } from "../api";
+import { isTauri } from "@tauri-apps/api/core";
+import { errorMessage, isRemoteWorkspaceHost, type DeviceProfile } from "../api";
 import { copyDeviceDraft, deleteDevice, reorderDevices, saveDevice } from "../deviceActions";
 import { automaticDeviceName } from "../deviceNaming";
 import { useAppStore } from "../store";
+import { openQuickSshWorkspace } from "../quickSsh";
+import { useTransferStore } from "../transferStore";
+import { useUsbStore } from "../usbStore";
 import { DeviceEditor, DeviceIcon, deviceLabel, emptyDevice } from "./DeviceEditor";
 import "./DeviceManager.css";
 
@@ -30,6 +34,9 @@ interface Drag {
 function DeviceManagerDialog() {
   const { t } = useTranslation();
   const allDevices = useAppStore((state) => state.devices);
+  const updating = useAppStore(state => state.updating);
+  const deviceMutating = useTransferStore(state => state.deviceMutating);
+  const fileDevices = allDevices.filter(isRemoteWorkspaceHost);
   const devices = useMemo(() => allDevices.filter((device) => !device.temporary), [allDevices]);
   const initial = useRef(devices.find((device) => device.id === useAppStore.getState().selectedDeviceId) ?? devices[0] ?? null);
   const [editing, setEditing] = useState<DeviceProfile | null>(initial.current);
@@ -122,6 +129,23 @@ function DeviceManagerDialog() {
   const close = () => {
     cancelTest();
     navigate(() => useAppStore.getState().closeDeviceManager());
+  };
+  const browseDevice = (id: string) => navigate(() => {
+    const transfer = useTransferStore.getState();
+    if (transfer.deviceMutating || !useAppStore.getState().devices.some(item => item.id === id && isRemoteWorkspaceHost(item))) return;
+    const side = transfer.options.left_device_id === id ? "left" : "right";
+    useAppStore.getState().closeDeviceManager();
+    void transfer.chooseLocation(side, { type: "device", device_id: id });
+    transfer.seed();
+  });
+  const quickConnect = () => navigate(() => {
+    if (useAppStore.getState().updating) return;
+    useAppStore.getState().closeDeviceManager();
+    openQuickSshWorkspace();
+  });
+  const openUsb = () => {
+    if (editing?.transport === "ssh" && editing.id) useUsbStore.getState().showRemote(editing.id);
+    else useUsbStore.getState().show(editing?.transport === "wsl" ? editing.wsl ?? undefined : undefined);
   };
   const add = () => navigate(() => choose({ ...emptyDevice(), is_default: devices.length === 0 }));
   const copy = () => {
@@ -272,6 +296,16 @@ function DeviceManagerDialog() {
       onKeyDown={(event) => { if (event.key === "Escape" && drag.current) { event.preventDefault(); event.stopPropagation(); stopDrag(); } }}>
       <header className="device-dialog-header">
         <h2 id="device-manager-title">{t("device.manageTitle")}</h2>
+        <div className="device-manager-tools">
+          <button type="button" disabled={busy || updating} onClick={quickConnect}>{t("quickSsh.title")}</button>
+          <select value="" aria-label={t("transfer.browseDevice")} disabled={busy || deviceMutating || fileDevices.length === 0}
+            onChange={event => browseDevice(event.target.value)}>
+            <option value="" disabled>{t("transfer.browseDevice")}</option>
+            {fileDevices.map(item => <option key={item.id} value={item.id}>{deviceLabel(item)}</option>)}
+          </select>
+          {isTauri() && /Win/i.test(navigator.platform) &&
+            <button type="button" disabled={busy} onClick={openUsb}>{t("usb.title")}</button>}
+        </div>
         <button type="button" className="device-icon-button" disabled={operation !== null} aria-label={t("device.closeManager")} onClick={close}><DeviceIcon name="close" /></button>
       </header>
       {error && <div className="device-manager-error" role="alert">{error}</div>}

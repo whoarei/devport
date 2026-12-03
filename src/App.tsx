@@ -152,17 +152,14 @@ export default function App() {
       <UsbDialog />
       <RemoteWorkspaceDialog />
       <WorkspaceTransferDialogs />
-      <TitleBar
-        closeReady={closeReady}
-        uiZoom={uiZoom}
-        onUiZoom={updateUiZoom}
+      <TitleBar closeReady={closeReady} uiZoom={uiZoom} onUiZoom={updateUiZoom} />
+      <Workbench
         onAbout={() => aboutDialog.current?.showModal()}
         onCheckUpdate={() => {
           setAboutAutoCheck((nonce) => nonce + 1);
           aboutDialog.current?.showModal();
         }}
       />
-      <Workbench />
       {environmentError && <div className="environment-notice" role="alert">{environmentError}</div>}
     </div>
   );

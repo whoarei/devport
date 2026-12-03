@@ -4,4 +4,5 @@ import { create } from "zustand";
 export const useCommandUiStore = create<{
   focus: "editor" | "console" | "workspace" | null;
   shortcutsOpen: boolean;
-}>(() => ({ focus: null, shortcutsOpen: false }));
+  forwarding: boolean;
+}>(() => ({ focus: null, shortcutsOpen: false, forwarding: false }));

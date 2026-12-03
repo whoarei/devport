@@ -1,0 +1,30 @@
+.app-settings {
+  width: min(460px, calc(100vw / var(--browser-ui-zoom, 1) - 24px));
+  max-height: calc(100vh / var(--browser-ui-zoom, 1) - 28px);
+  padding: 0;
+  color: var(--text-primary);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-dialog);
+  box-shadow: 0 16px 54px var(--shadow);
+}
+.app-settings[open] { display: flex; flex-direction: column; }
+.app-settings::backdrop { background: var(--backdrop); }
+.app-settings > header {
+  display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+  padding: 12px 18px; border-bottom: 1px solid var(--border);
+}
+.app-settings h2, .app-settings h3 { margin: 0; }
+.app-settings h2 { font-size: 17px; }
+.app-settings h3 { font-size: 13px; margin-bottom: 9px; }
+.app-settings .settings-close { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; background: transparent; }
+.app-settings .settings-close:hover { background: var(--surface-hover); }
+.settings-body { padding: 0 18px; overflow: auto; }
+.settings-body > section { padding-block: 12px; }
+.settings-body > section + section { border-top: 1px solid var(--border); }
+.settings-row, .settings-check { display: flex; align-items: center; gap: 8px; margin-block: 6px; }
+.settings-row { justify-content: space-between; flex-wrap: wrap; }
+.settings-row select { width: 50%; min-width: min(155px, 100%); }
+.settings-check input { margin: 0; accent-color: var(--accent-solid); }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.settings-body p[role="alert"] { margin: 4px 0; color: var(--danger); }

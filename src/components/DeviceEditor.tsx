@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, errorMessage, DeviceProfile, LocalShellInfo, type HostKeyChange, type SerialConfig } from "../api";
-import { useUsbStore } from "../usbStore";
 import { automaticDeviceName } from "../deviceNaming";
 import { testDeviceConnection } from "../deviceConnection";
 import { SshHostKeyDialog, type HostKeyPrompt } from "./SshHostKeyDialog";
@@ -352,8 +351,6 @@ export function DeviceEditor({ editing, automaticName, onAutomaticName, onChange
                 {t("device.defaultDevice")}
               </label>
             </div>
-            {editing.transport === "wsl" && <button type="button" className="device-usb-button" onClick={() => useUsbStore.getState().show(editing.wsl ?? undefined)}>{t("usb.title")}</button>}
-            {editing.transport === "ssh" && editing.id && <button type="button" className="device-usb-button" onClick={() => useUsbStore.getState().showRemote(editing.id)}>{t("usb.title")}</button>}
           </div>
         </section>
         </fieldset>

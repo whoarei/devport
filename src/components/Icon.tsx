@@ -23,7 +23,13 @@ const paths = {
   arrowUp: <path d="M10 16V4m-5 5 5-5 5 5" />,
   arrowRight: <path d="M4 10h12m-5-5 5 5-5 5" />,
   arrowLeft: <path d="M16 10H4m5-5-5 5 5 5" />,
-  portForward: <path d="M3 6.5h14m-3.5-3.5L17 6.5 13.5 10M17 13.5H3m3.5-3.5L3 13.5 6.5 17" />,
+  portForward: <>
+    <rect x="1.75" y="12" width="5" height="5" rx="1" />
+    <path d="M6.75 14.5H8a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2h1.25" />
+    <rect x="13.25" y="3" width="5" height="5" rx="1" />
+  </>,
+  transfer: <><path d="M2.5 11V5a1 1 0 0 1 1-1H8l2 2h6.5a1 1 0 0 1 1 1v4" /><path d="M6 17V9m-2.5 2.5L6 9l2.5 2.5M14 9v8m-2.5-2.5L14 17l2.5-2.5" /></>,
+  settings: <><path d="m8.5 2.5-.4 1.8-1.6.9-1.8-.5-1.5 2.6 1.4 1.3v1.9l-1.4 1.3 1.5 2.6 1.8-.5 1.6.9.4 1.8h3l.4-1.8 1.6-.9 1.8.5 1.5-2.6-1.4-1.3V8.6l1.4-1.3-1.5-2.6-1.8.5-1.6-.9-.4-1.8Z" /><circle cx="10" cy="9.6" r="2.6" /></>,
   refresh: <path d="M16.5 8A7 7 0 1 0 17 12M17 3v5h-5" />,
   alert: <><circle cx="10" cy="10" r="7.5" /><path d="M10 6v5m0 3h.01" /></>,
   info: <><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5m0-8h.01" /></>,
