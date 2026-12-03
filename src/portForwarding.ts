@@ -25,6 +25,7 @@ export const forwardApi = {
   list: () => invoke<ForwardSummary[]>("list_port_forwards"),
   start: (rule: ForwardRule, hostKeyConfirmation?: HostKeyChange) => invoke<ForwardSummary>("start_port_forward", { rule, hostKeyConfirmation }),
   stop: (id: string) => invoke<void>("stop_port_forward", { id }),
+  removeInactive: (id: string) => invoke<void>("remove_inactive_port_forward", { id }),
   stopAll: () => invoke<void>("stop_all_port_forwards"),
 };
 

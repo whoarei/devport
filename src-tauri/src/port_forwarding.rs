@@ -343,6 +343,17 @@ impl Manager {
         summaries
     }
 
+    fn remove_inactive(&self, id: &str) -> Result<()> {
+        let mut state = self.state.lock();
+        if let Some(entry) = state.entries.get(id) {
+            if entry.summary.phase != Phase::Disconnected {
+                return Err(Fault::Busy);
+            }
+            state.entries.remove(id);
+        }
+        Ok(())
+    }
+
     async fn stop(&self, id: &str) {
         let result = {
             let mut state = self.state.lock();
@@ -430,6 +441,11 @@ pub async fn start_port_forward(
 #[tauri::command]
 pub fn list_port_forwards(state: State<'_, AppState>) -> Vec<Summary> {
     state.port_forwards.snapshot()
+}
+
+#[tauri::command]
+pub fn remove_inactive_port_forward(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.port_forwards.remove_inactive(&id)
 }
 
 #[tauri::command]

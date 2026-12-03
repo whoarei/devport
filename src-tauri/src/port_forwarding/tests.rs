@@ -118,6 +118,7 @@ async fn relays_concurrent_tcp_clients_and_recovers_when_remote_service_starts()
             .unwrap()
             .unwrap();
         let port = ready.bound_port.unwrap();
+        assert_eq!(manager.remove_inactive(&rule.id), Err(Fault::Busy));
         let server_handle = server_rx.await.unwrap();
         let client = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
             .await
@@ -148,8 +149,9 @@ async fn relays_concurrent_tcp_clients_and_recovers_when_remote_service_starts()
         TcpListener::bind((Ipv4Addr::LOCALHOST, port))
             .await
             .unwrap();
-        manager.stop(&rule.id).await;
+        manager.remove_inactive(&rule.id).unwrap();
         assert!(manager.snapshot().is_empty());
+        manager.remove_inactive(&rule.id).unwrap();
         server.await.unwrap();
         std::fs::remove_dir_all(root).unwrap();
     })

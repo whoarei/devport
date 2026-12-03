@@ -7,8 +7,12 @@ import { useAppStore } from "../store";
 import { Icon } from "./Icon";
 import "./PortForwardingPage.css";
 
-interface StartRequest { rule: ForwardRule; remember: boolean; fromForm: boolean }
+interface StartRequest { rule: ForwardRule; fromForm: boolean }
 const address = (port: number) => `127.0.0.1:${port}`;
+
+function isInactive(session: ForwardSummary | null) {
+  return !session || session.phase === "disconnected";
+}
 
 function isProblem(error: unknown): error is ForwardProblem {
   return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string";
@@ -26,9 +30,8 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
   const device = pickedDevice ?? (editing ? undefined : sshDevices.find((item) => item.id === selectedDeviceId) ?? sshDevices[0]);
   const [remote, setRemote] = useState("");
   const [local, setLocal] = useState("");
-  const [remember, setRemember] = useState(false);
   const [saved, setSaved] = useState(readForwardRules);
-  const [snapshot, setSnapshot] = useState<ForwardSummary[]>([]);
+  const [snapshot, setSnapshot] = useState<ForwardSummary[] | null>(null);
   const [submitting, setSubmitting] = useState<StartRequest>();
   const [pendingKey, setPendingKey] = useState<{ request: StartRequest; key: HostKeyChange }>();
   const [issue, setIssue] = useState<unknown>(null);
@@ -36,6 +39,9 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
   const [storageError, setStorageError] = useState(false);
   const [copiedId, setCopiedId] = useState<string>();
   const [operationId, setOperationId] = useState<string>();
+  const [cleanupIds, setCleanupIds] = useState<string[]>([]);
+  const cleanupDialog = useRef<HTMLDialogElement>(null);
+  const skipButton = useRef<HTMLButtonElement>(null);
   const [invalidField, setInvalidField] = useState<"remote" | "local">();
   const remoteField = useRef<HTMLInputElement>(null);
   const localField = useRef<HTMLInputElement>(null);
@@ -88,7 +94,6 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
   function resetForm() {
     setRemote("");
     setLocal("");
-    setRemember(false);
     setEditing(undefined);
     clearIssue();
   }
@@ -104,10 +109,10 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
     setSubmitting(request);
     try {
       const summary = await forwardApi.start(request.rule, key);
-      if (request.remember) keepRules([request.rule, ...saved.filter((rule) => rule.id !== request.rule.id)]);
+      if (!saved.some((rule) => rule.id === request.rule.id)) keepRules([request.rule, ...saved]);
       if (request.fromForm) resetForm();
       ++revision.current;
-      setSnapshot((rows) => [summary, ...rows.filter((row) => row.rule.id !== summary.rule.id)]);
+      setSnapshot((rows) => [summary, ...(rows ?? []).filter((row) => row.rule.id !== summary.rule.id)]);
     } catch (error) {
       if (isProblem(error) && error.code === "host_key_changed" && typeof error.detail === "object") {
         setPendingKey({ request, key: error.detail });
@@ -123,7 +128,7 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!device || submitting || updating || pendingKey) return;
+    if (!device || submitting || operationId || updating || pendingKey) return;
     const remotePort = parseForwardPort(remote);
     const localPort = parseForwardPort(local);
     if (!remotePort || (local.trim() && !localPort)) {
@@ -139,7 +144,7 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
       resetForm();
       return;
     }
-    void start({ rule, remember: remember && !device.temporary, fromForm: true });
+    void start({ rule, fromForm: true });
   }
 
   async function stop(id: string) {
@@ -147,6 +152,20 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
     try { await forwardApi.stop(id); await refresh(); }
     catch (error) { setIssue(error); }
     finally { setOperationId(undefined); }
+  }
+
+  async function removeRule(id: string) {
+    setOperationId(id);
+    try {
+      if (native) await forwardApi.removeInactive(id);
+      ++revision.current;
+      setSnapshot((rows) => rows?.filter((row) => row.rule.id !== id) ?? null);
+      keepRules(saved.filter((rule) => rule.id !== id));
+    } catch (error) {
+      setIssue(error);
+      setCleanupIds([]);
+      if (native) void refresh();
+    } finally { setOperationId(undefined); }
   }
 
   function editRule(rule: ForwardRule) {
@@ -165,11 +184,30 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
   }
 
   const rows = [
-    ...snapshot.map((session) => ({ rule: session.rule, session })),
-    ...saved.filter((rule) => !snapshot.some((session) => session.rule.id === rule.id)).map((rule) => ({ rule, session: null })),
+    ...(snapshot ?? []).map((session) => ({ rule: session.rule, session })),
+    ...saved.filter((rule) => !snapshot?.some((session) => session.rule.id === rule.id)).map((rule) => ({ rule, session: null })),
   ];
-  const activeCount = snapshot.filter((session) => session.phase === "listening").length;
-  const blockForm = !native || !device || !!submitting || updating;
+  const activeCount = snapshot?.filter((session) => session.phase === "listening").length ?? 0;
+  const inactiveRows = rows.filter(({ session }) => isInactive(session));
+  const cleanupId = cleanupIds[0];
+  const candidate = inactiveRows.find(({ rule }) => rule.id === cleanupId);
+  const candidateId = candidate?.rule.id;
+  useEffect(() => {
+    const dialog = cleanupDialog.current;
+    if (!dialog) return;
+    if (!visible || !cleanupId) {
+      if (dialog.open) dialog.close();
+      if (cleanupId) setCleanupIds([]);
+    } else if (!candidateId) {
+      setCleanupIds((ids) => ids.filter((id) => id !== cleanupId));
+    } else {
+      if (!dialog.open) dialog.showModal();
+      skipButton.current?.focus();
+    }
+  }, [visible, cleanupId, candidateId]);
+
+  const blockForm = !native || !device || !!submitting || !!operationId || updating;
+  const blockRemoval = !!submitting || !!operationId || !!editing || !!pendingKey || updating || (native && (!snapshot || syncError != null));
 
   return <section className="port-forwarding-page" id="port-forwarding-page" hidden={!visible} aria-labelledby="port-forwarding-title">
     <div className="port-forwarding-content">
@@ -180,7 +218,7 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
 
       <form className="port-forwarding-form" onSubmit={submit} aria-label={t("portForwarding.formLabel")} noValidate>
         <label>{t("portForwarding.device")}
-          <select value={device?.id ?? ""} onChange={(event) => { setPickedDeviceId(event.target.value); setRemember(false); clearIssue(); }} disabled={blockForm || !!editing}>
+          <select value={device?.id ?? ""} onChange={(event) => { setPickedDeviceId(event.target.value); clearIssue(); }} disabled={blockForm || !!editing}>
             {!device && <option value="">{t("portForwarding.noDevice")}</option>}
             {sshDevices.map((item) => <option key={item.id} value={item.id}>{item.temporary ? `${item.name} · ${t("quickSsh.temporary")}` : item.name}</option>)}
           </select>
@@ -199,9 +237,6 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
             {editing ? t("portForwarding.save") : submitting?.fromForm ? t("portForwarding.phase.connecting") : t("portForwarding.start")}
           </button>
         </div>
-        {!editing && device && !device.temporary && <label className="port-forwarding-remember">
-          <input type="checkbox" checked={remember} onChange={(event) => { setRemember(event.target.checked); clearIssue(); }} disabled={blockForm} />{t("portForwarding.remember")}
-        </label>}
       </form>
 
       {!native && <p className="port-forwarding-note">{t("portForwarding.desktopOnly")}</p>}
@@ -224,17 +259,20 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
 
       <section className="port-forwarding-list" aria-labelledby="port-forwarding-list-heading">
         <header><h2 id="port-forwarding-list-heading">{t("portForwarding.rules")}</h2>
-          <span className={activeCount ? "has-listeners" : undefined} role="status">{t("portForwarding.listeningCount", { count: activeCount })}</span>
+          <div className="port-forwarding-actions">
+            <span className={activeCount ? "has-listeners" : undefined} role="status">{t("portForwarding.listeningCount", { count: activeCount })}</span>
+            <button type="button" disabled={blockRemoval || !inactiveRows.length}
+              onClick={() => setCleanupIds(inactiveRows.map(({ rule }) => rule.id))}>{t("portForwarding.clearInactive")}</button>
+          </div>
         </header>
         {rows.length === 0 ? <p className="port-forwarding-empty">{t("portForwarding.empty")}</p> : <>
           <div className="port-forwarding-columns" aria-hidden="true"><span>{t("portForwarding.localAddress")}</span><span>{t("portForwarding.destination")}</span><span>{t("portForwarding.status")}</span><span>{t("portForwarding.actions")}</span></div>
           <ul>
             {rows.map(({ rule, session }) => {
               const target = sshDevices.find((item) => item.id === rule.device_id);
-              const remembered = saved.some((item) => item.id === rule.id);
               const phase = session?.phase ?? "stopped";
-              const running = phase === "listening" || phase === "connecting" || phase === "stopping";
-              const canStart = !!target && !submitting && !updating && !editing && !pendingKey;
+              const running = !isInactive(session);
+              const canStart = !!target && !submitting && !operationId && !updating && !editing && !pendingKey;
               const port = phase === "listening" ? session?.bound_port : null;
               return <li key={rule.id}>
                 <div className="port-forwarding-row">
@@ -252,12 +290,9 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
                     {running ? <button type="button" onClick={() => void stop(rule.id)} disabled={phase === "stopping" || !!operationId || updating}>
                       {phase === "connecting" ? t("portForwarding.cancel") : t("portForwarding.stop")}
                     </button> : <>
-                      {!session && remembered && target && <button type="button" className="port-forwarding-quiet" onClick={() => editRule(rule)} disabled={!canStart}>{t("portForwarding.edit")}</button>}
-                      <button type="button" className="port-forwarding-quiet" disabled={!!submitting || !!operationId || !!editing} onClick={() => {
-                        if (remembered) keepRules(saved.filter((item) => item.id !== rule.id));
-                        if (session) void stop(rule.id);
-                      }}>{t("portForwarding.remove")}</button>
-                      {target && <button type="button" disabled={!canStart} onClick={() => void start({ rule, remember: false, fromForm: false })}>
+                      {!session && target && <button type="button" className="port-forwarding-quiet" onClick={() => editRule(rule)} disabled={!canStart}>{t("portForwarding.edit")}</button>}
+                      <button type="button" className="port-forwarding-quiet" disabled={blockRemoval} onClick={() => void removeRule(rule.id)}>{t("portForwarding.remove")}</button>
+                      {target && <button type="button" disabled={!canStart} onClick={() => void start({ rule, fromForm: false })}>
                         {phase === "disconnected" ? t("portForwarding.retry") : t("portForwarding.startSaved")}
                       </button>}
                     </>}
@@ -269,6 +304,20 @@ export function PortForwardingPage({ visible }: { visible: boolean }) {
           </ul>
         </>}
       </section>
+      <dialog ref={cleanupDialog} className="confirm-dialog" aria-labelledby="forward-cleanup-title" aria-describedby="forward-cleanup-rule"
+        onCancel={(event) => { event.preventDefault(); if (!operationId) setCleanupIds([]); }}>
+        <h3 id="forward-cleanup-title">{t("portForwarding.removeRuleTitle")}</h3>
+        {candidate && <p id="forward-cleanup-rule">{t("portForwarding.removeRuleDetails", {
+          local: candidate.rule.local_port ?? t("portForwarding.autoPort"),
+          device: sshDevices.find((item) => item.id === candidate.rule.device_id)?.name ?? candidate.session?.device_name ?? candidate.rule.device_id,
+          remote: candidate.rule.remote_port,
+        })}</p>}
+        <div className="dialog-actions">
+          <button type="button" disabled={!!operationId} onClick={() => setCleanupIds([])}>{t("portForwarding.endCleanup")}</button>
+          <button type="button" ref={skipButton} disabled={!!operationId} onClick={() => setCleanupIds((ids) => ids.slice(1))}>{t("portForwarding.skip")}</button>
+          <button type="button" className="danger" disabled={blockRemoval || !candidateId} onClick={() => candidateId && void removeRule(candidateId)}>{t("portForwarding.remove")}</button>
+        </div>
+      </dialog>
     </div>
   </section>;
 }

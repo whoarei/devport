@@ -222,6 +222,7 @@ pub fn run() {
             commands::close_all_terminals,
             port_forwarding::start_port_forward,
             port_forwarding::list_port_forwards,
+            port_forwarding::remove_inactive_port_forward,
             port_forwarding::stop_port_forward,
             port_forwarding::stop_all_port_forwards,
             update::check_app_update,

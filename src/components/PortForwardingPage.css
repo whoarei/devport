@@ -21,7 +21,7 @@
   background: var(--surface-panel);
 }
 .port-forwarding-form label { display: grid; gap: 5px; min-inline-size: 0; font-size: 13px; }
-.port-forwarding-form label :is(input:not([type="checkbox"]), select) {
+.port-forwarding-form label :is(input, select) {
   min-inline-size: 0;
   inline-size: 100%;
   min-block-size: 34px;
@@ -34,8 +34,6 @@
 }
 .port-forwarding-form input::placeholder { color: var(--text-muted); }
 .port-forwarding-form input[aria-invalid="true"] { border-color: var(--danger); }
-.port-forwarding-form .port-forwarding-remember { display: flex; grid-column: 1 / -1; align-items: center; width: fit-content; color: var(--text-secondary); }
-.port-forwarding-remember input { margin: 0 3px 0 0; accent-color: var(--accent-solid); }
 .port-forwarding-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 .port-forwarding-page button { min-block-size: 30px; padding: 4px 9px; white-space: nowrap; }
 .port-forwarding-form .port-forwarding-actions button { min-block-size: 34px; padding-inline: 12px; }
@@ -77,19 +75,17 @@
 @container (max-width: 680px) {
   .port-forwarding-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .port-forwarding-form .port-forwarding-actions { grid-column: 3; grid-row: 2; }
-  .port-forwarding-form .port-forwarding-remember { grid-column: 1 / 3; grid-row: 2; align-self: center; }
 }
 @container (max-width: 530px) {
   .port-forwarding-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .port-forwarding-form > label:first-child { grid-column: 1 / -1; }
   .port-forwarding-form .port-forwarding-actions { grid-column: 2; grid-row: 3; }
-  .port-forwarding-form .port-forwarding-remember { grid-column: 1; grid-row: 3; }
   .port-forwarding-columns { display: none; }
   .port-forwarding-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .port-forwarding-mobile-label { display: block; flex-basis: 100%; font-size: 12px; color: var(--text-secondary); }
 }
 @container (max-width: 310px) {
   .port-forwarding-form { grid-template-columns: minmax(0, 1fr); }
-  .port-forwarding-form .port-forwarding-actions, .port-forwarding-form .port-forwarding-remember { grid-area: auto; }
+  .port-forwarding-form .port-forwarding-actions { grid-area: auto; }
   .port-forwarding-row { grid-template-columns: minmax(0, 1fr); }
 }
